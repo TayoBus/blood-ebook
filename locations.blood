@@ -1,0 +1,312 @@
+namespace epub.locations
+
+// Regular places: percent to place and back. A place every
+// 1500 characters of the text as shown (the same step epub.js
+// uses for its locations): close enough that jumping to a
+// percent lands within a page or so, few enough that the list
+// stays small however long the book is. The percent itself is
+// not limited to those places: `locate` works the exact
+// character out, in both directions. Characters are counted in
+// the shown text, whitespace collapsed, chapter by chapter in
+// reading order; the first place is 0%, the last 100%.
+
+// One regular place in the book: every so many characters of the
+// text as shown, a place name and how far through the book it is.
+// The list is how a percent becomes a place (and back) without
+// sending the book's text anywhere; it is worked out from the
+// chapters already read, and stays small: a long novel of a
+// million characters carries under seven hundred of these.
+@derive(std.Json)
+pub struct Location {
+    pub cfi: str,
+    pub chapter: u64,
+    pub chars: u64,
+    pub percent_bp: u64,
+}
+
+@derive(std.Json)
+pub struct Reply {
+    pub ok: bool,
+    pub error: str,
+    pub total_chars: u64,
+    pub step_chars: u64,
+    pub locations: Vec<Location>,
+}
+
+// The answer to {"cmd":"locate"}: given a percent, the exact
+// place; given a place name, how far through the book it is.
+@derive(std.Json)
+pub struct LocateReply {
+    pub ok: bool,
+    pub error: str,
+    pub cfi: str,
+    pub chapter: u64,
+    pub chars: u64,
+    pub total_chars: u64,
+    pub percent_bp: u64,
+}
+
+priv fn location_step() -> u64 {
+    1500
+}
+
+priv fn book_texts(book: epub.book.Book) -> (Vec<epub.internal.ChapterText>, Vec<u64>, u64) {
+    let texts: Vec<epub.internal.ChapterText> = []
+    let counts: Vec<u64> = []
+    let total: u64 = 0
+    for c in 0..book.chapters.len() {
+        let text = epub.internal.chapter_text(book.chapters[c].html)
+        let chars = std.text.char_count(text.display)
+        counts.push(chars)
+        total += chars
+        texts.push(text)
+    }
+    (texts, counts, total)
+}
+
+priv fn percent_bp_of(chars: u64, total: u64) -> u64 {
+    if total == 0 {
+        return 0
+    }
+    (chars * 10000 + total / 2) / total
+}
+
+priv fn chars_at_percent(percent_bp: u64, total: u64) -> u64 {
+    let bp = if percent_bp > 10000 { 10000 } else { percent_bp }
+    (total * bp + 5000) / 10000
+}
+
+// Where one character of the shown text sits, as a byte offset.
+priv fn byte_at_char(display: str, want: u64) -> u64 {
+    let seen: u64 = 0
+    let at: u64 = 0
+    loop {
+        if seen >= want || at >= display.len() {
+            break
+        }
+        at += std.text.decode_char(display, at).len
+        seen += 1
+    }
+    at
+}
+
+// The exact place of one character of the whole book. A character
+// that ends one chapter and starts the next belongs to the next,
+// except at the very end of the book.
+priv fn cfi_at_char(
+    texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>, target: u64,
+) -> (u64, str) {
+    let before: u64 = 0
+    for c in 0..texts.len() {
+        let last = c + 1 == texts.len()
+        if target < before + counts[c] || last {
+            let local = if target > before + counts[c] {
+                counts[c]
+            } else {
+                target - before
+            }
+            let at = byte_at_char(texts[c].display, local)
+            let is_end = local >= counts[c]
+            return (c, epub.internal.cfi_point_at(c, texts[c], at, is_end))
+        }
+        before += counts[c]
+    }
+    (0, "epubcfi(/6/2!/4)")
+}
+
+/// The book's regular places, each with its percent.
+pub fn list(data: [u8]) -> Reply {
+    let book = epub.book.open_with(data, epub.book.Options { resources: false })
+    if !book.ok {
+        return Reply {
+            ok: false, error: book.error.clone(),
+            total_chars: 0, step_chars: location_step(), locations: [],
+        }
+    }
+    let gathered = book_texts(book)
+    let texts = gathered.0
+    let counts = gathered.1
+    let total = gathered.2
+    let locations: Vec<Location> = []
+    let target: u64 = 0
+    loop {
+        if target >= total {
+            break
+        }
+        let place = cfi_at_char(texts, counts, target)
+        locations.push(Location {
+            cfi: place.1,
+            chapter: place.0,
+            chars: target,
+            percent_bp: percent_bp_of(target, total),
+        })
+        target += location_step()
+    }
+    // The end of the book is always a place of its own, at 100%;
+    // a book with no shown text still has its one starting place.
+    let end = cfi_at_char(texts, counts, total)
+    locations.push(Location {
+        cfi: end.1,
+        chapter: end.0,
+        chars: total,
+        percent_bp: if total == 0 { 0 } else { 10000 },
+    })
+    Reply {
+        ok: true, error: "", total_chars: total,
+        step_chars: location_step(), locations,
+    }
+}
+
+// How much of the shown text one written offset into a run of
+// text accounts for, collapsing whitespace the same way the
+// shown text was made. The mirror of seg_point in epub.internal.
+priv fn seg_shown_at(seg: epub.internal.TextSeg, offset: u64) -> u64 {
+    let shown: u64 = 0
+    let written: u64 = seg.base
+    let prev_space = seg.space_before
+    let pos: u64 = 0
+    loop {
+        if pos >= seg.raw.len() || written >= offset {
+            break
+        }
+        let d = std.text.decode_char(seg.raw, pos)
+        if epub.internal.is_space_cp(d.c) {
+            if !prev_space {
+                shown += 1
+            }
+            prev_space = true
+        } else {
+            shown += d.len
+            prev_space = false
+        }
+        written += if d.c > 65535 { 2 } else { 1 }
+        pos += d.len
+    }
+    shown
+}
+
+// How many characters of the whole book come before a named
+// place, or nothing when the name does not belong to this book.
+priv fn chars_at_cfi(
+    texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>, name: str,
+) -> (bool, u64, u64) {
+    let found = epub.cfi.parse(name)
+    if !found.ok || found.start.steps.len() < 2
+        || found.start.steps[0].index != 6
+        || found.start.steps[1].index % 2 != 0
+        || found.start.steps[1].index < 2 {
+        return (false, 0, 0)
+    }
+    let chapter = found.start.steps[1].index / 2 - 1
+    if chapter >= texts.len() {
+        return (false, 0, 0)
+    }
+    let before: u64 = 0
+    for c in 0..chapter {
+        before += counts[c]
+    }
+    if found.start.steps.len() == 2 {
+        // The chapter itself, before any of its words.
+        return (true, chapter, before)
+    }
+    let path = ""
+    for i in 2..found.start.steps.len() {
+        let step = found.start.steps[i]
+        path.push("/${step.index}")
+        if !step.id.is_empty() {
+            let id = epub.internal.escape_assertion(step.id)
+            path.push("[$id]")
+        }
+    }
+    let text = texts[chapter]
+    let last = found.start.steps[found.start.steps.len() - 1]
+    if last.index % 2 == 0 {
+        // An element: its first shown words, or the chapter's end
+        // when it holds none. The body itself is the start.
+        if path == "/4" || epub.cfi.strip_assertions(path) == "/4" {
+            return (true, chapter, before)
+        }
+        let bare = epub.cfi.strip_assertions(path)
+        let prefix = "$bare/"
+        for seg in text.segs {
+            if epub.cfi.strip_assertions(seg.path).starts_with(prefix) {
+                let local = std.text.char_count(epub.internal.char_slice(
+                    text.display, 0, seg.at))
+                return (true, chapter, before + local)
+            }
+        }
+        return (true, chapter, before + counts[chapter])
+    }
+    let bare = epub.cfi.strip_assertions(path)
+    let offset = if found.start.has_offset {
+        found.start.offset
+    } else {
+        0
+    }
+    let chosen: u64 = 0
+    let have = false
+    for i in 0..text.segs.len() {
+        let seg = text.segs[i]
+        if epub.cfi.strip_assertions(seg.path) != bare {
+            continue
+        }
+        let span = epub.internal.utf16_len(seg.raw)
+        if offset >= seg.base && offset < seg.base + span {
+            chosen = i
+            have = true
+            break
+        }
+        if offset >= seg.base {
+            // Past this run; a later run of the same text step may
+            // still hold it, so keep the nearest one seen.
+            chosen = i
+            have = true
+        }
+    }
+    if !have {
+        return (false, 0, 0)
+    }
+    let seg = text.segs[chosen]
+    let at = seg.at + seg_shown_at(seg, offset)
+    let local = std.text.char_count(epub.internal.char_slice(text.display, 0, at))
+    (true, chapter, before + local)
+}
+
+/// Given a percent (hundredths, 0..10000), the exact
+/// place; given a place name instead, how far through the
+/// book it is. A name that does not belong to the book is
+/// refused.
+pub fn locate(data: [u8], percent_bp: u64, name: str) -> LocateReply {
+    let book = epub.book.open_with(data, epub.book.Options { resources: false })
+    if !book.ok {
+        return LocateReply {
+            ok: false, error: book.error.clone(), cfi: "", chapter: 0,
+            chars: 0, total_chars: 0, percent_bp: 0,
+        }
+    }
+    let gathered = book_texts(book)
+    let texts = gathered.0
+    let counts = gathered.1
+    let total = gathered.2
+    if !name.is_empty() {
+        let found = chars_at_cfi(texts, counts, name)
+        if !found.0 {
+            return LocateReply {
+                ok: false, error: "cfi", cfi: "", chapter: 0,
+                chars: 0, total_chars: total, percent_bp: 0,
+            }
+        }
+        return LocateReply {
+            ok: true, error: "", cfi: name.clone(), chapter: found.1,
+            chars: found.2, total_chars: total,
+            percent_bp: percent_bp_of(found.2, total),
+        }
+    }
+    let target = chars_at_percent(percent_bp, total)
+    let place = cfi_at_char(texts, counts, target)
+    LocateReply {
+        ok: true, error: "", cfi: place.1, chapter: place.0,
+        chars: target, total_chars: total,
+        percent_bp: percent_bp_of(target, total),
+    }
+}

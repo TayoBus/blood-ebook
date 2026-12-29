@@ -1,0 +1,74 @@
+namespace epub.search
+
+test "search folds capitals and accents" {
+    let bytes = epub.testsupport.small_book_bytes()
+    let reply = in_book(bytes, "cafe", 100)
+    assert reply.ok && reply.total == 3
+    assert reply.results.len() == 3
+    assert reply.results[0].chapter == 0 && reply.results[0].para == 1
+    assert reply.results[1].para == 2
+    assert reply.results[2].chapter == 1
+    assert reply.results[0].r#match == "café"
+    assert reply.results[0].cfi.starts_with("epubcfi(/6/2!/4[top]/")
+    let phrase = in_book(bytes, "cafe closes", 100)
+    assert phrase.total == 1 && phrase.results[0].occurrence == 0
+}
+
+test "anchor picks the occurrence near the paragraph hint" {
+    let bytes = epub.testsupport.small_book_bytes()
+    let reply = anchor(bytes, 0, ["cafe"], [2])
+    assert reply.ok && reply.anchors.len() == 1
+    assert reply.anchors[0].found
+    assert reply.anchors[0].occurrences == 2
+    assert reply.anchors[0].occurrence == 1
+    assert reply.anchors[0].para == 2
+    let missing = anchor(bytes, 0, ["nowhere words"], [0])
+    assert !missing.anchors[0].found
+}
+
+test "search and anchor name the whole passage" {
+    let bytes = epub.testsupport.small_book_bytes()
+    let reply = in_book(bytes, "cafe", 100)
+    // The body and paragraph ids ride along as assertions, and the
+    // range covers exactly the word that was found.
+    assert reply.results[0].cfi == "epubcfi(/6/2!/4[top]/2/1:4)"
+    assert reply.results[0].cfi_range
+        == "epubcfi(/6/2!/4[top]/2/1,:4,:8)"
+    assert reply.results[1].cfi_range
+        == "epubcfi(/6/2!/4[top]/4/1,:11,:15)"
+    assert reply.results[2].cfi == "epubcfi(/6/4!/4/2[again]/1:8)"
+    let anchored = anchor(bytes, 0, ["cafe closes"], [2])
+    assert anchored.anchors[0].cfi == "epubcfi(/6/2!/4[top]/4/1:11)"
+    assert anchored.anchors[0].cfi_range
+        == "epubcfi(/6/2!/4[top]/4/1,:11,:22)"
+    let missing = anchor(bytes, 0, ["nowhere words"], [0])
+    assert missing.anchors[0].cfi_range == ""
+}
+
+test "a passage across inline elements keeps its ends" {
+    let archive = zip.Archive.new()
+    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Inline</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><body><p>Hello <em id=\"x\">brave</em> new world, brave new world.</p></body></html>",
+        .Deflated)
+    let bytes = archive.to_bytes()
+    let reply = in_book(bytes, "brave new", 100)
+    assert reply.total == 2
+    assert reply.results[0].cfi == "epubcfi(/6/2!/4/2/2[x]/1:0)"
+    assert reply.results[0].cfi_range
+        == "epubcfi(/6/2!/4/2,/2[x]/1:0,/3:4)"
+    // The same words again in the same paragraph name the later
+    // place, not the first one.
+    assert reply.results[1].cfi == "epubcfi(/6/2!/4/2/3:12)"
+    assert reply.results[1].cfi_range
+        == "epubcfi(/6/2!/4/2/3,:12,:21)"
+    assert epub.cfi.compare(
+        epub.cfi.parse(reply.results[0].cfi_range),
+        epub.cfi.parse(reply.results[1].cfi_range)) == -1
+}

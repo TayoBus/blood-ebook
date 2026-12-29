@@ -1,0 +1,85 @@
+namespace epub.cfi
+
+test "a place name parses, ranges, and orders" {
+    let point = parse("epubcfi(/6/4[chap01ref]!/4[body01]/10[para05]/3:10)")
+    assert point.ok && !point.is_range
+    assert point.start.steps.len() == 5
+    assert point.start.steps[1].id == "chap01ref"
+    assert point.start.steps[2].indirect
+    assert point.start.steps[4].index == 3
+    assert point.start.has_offset && point.start.offset == 10
+    assert text(point)
+        == "epubcfi(/6/4[chap01ref]!/4[body01]/10[para05]/3:10)"
+
+    // A range: shared path, then each end relative to it.
+    let range = parse("epubcfi(/6/2!/4/2/1,:4,:8)")
+    assert range.ok && range.is_range
+    assert range.start.offset == 4 && range.end.offset == 8
+    assert text(range) == "epubcfi(/6/2!/4/2/1,:4,:8)"
+    let across = parse("epubcfi(/6/2!/4/2,/2[x]/1:0,/3:4)")
+    assert across.ok
+    assert point_text(across.start) == "epubcfi(/6/2!/4/2/2[x]/1:0)"
+    assert point_text(across.end) == "epubcfi(/6/2!/4/2/3:4)"
+    assert text(across) == "epubcfi(/6/2!/4/2,/2[x]/1:0,/3:4)"
+
+    // An escaped character in an id stays part of the id.
+    let escaped = parse("epubcfi(/6/2!/4/2[a^,b]/1:0)")
+    assert escaped.ok && escaped.start.steps[3].id == "a,b"
+    assert text(escaped) == "epubcfi(/6/2!/4/2[a^,b]/1:0)"
+
+    // Document order: chapter, then paragraph, then characters.
+    // Ids and the indirection mark do not move a place.
+    assert compare(
+        parse("epubcfi(/6/2!/4/2/1:4)"),
+        parse("epubcfi(/6/4!/4/2/1:0)")) == -1
+    assert compare(
+        parse("epubcfi(/6/2!/4/4/1:0)"),
+        parse("epubcfi(/6/2!/4/2/1:9)")) == 1
+    assert compare(
+        parse("epubcfi(/6/2!/4/2/1:4)"),
+        parse("epubcfi(/6/2!/4/2[para]/1:4)")) == 0
+    assert compare(
+        parse("epubcfi(/6/2!/4/2)"),
+        parse("epubcfi(/6/2!/4/2/1:0)")) == -1
+    assert compare(
+        parse("epubcfi(/6/2!/4/2/1,:4,:8)"),
+        parse("epubcfi(/6/2!/4/2/1,:4,:9)")) == -1
+
+    let reply = reply(
+        "epubcfi(/6/2!/4/2/1,:4,:8)", "epubcfi(/6/2!/4/2/1:6)")
+    assert reply.ok && reply.valid && reply.is_range && reply.other_valid
+    assert reply.canonical == "epubcfi(/6/2!/4/2/1,:4,:8)"
+    assert reply.start == "epubcfi(/6/2!/4/2/1:4)"
+    assert reply.end == "epubcfi(/6/2!/4/2/1:8)"
+    assert reply.order == -1
+}
+
+test "a broken place name is refused" {
+    let broken: Vec<str> = [
+        "",
+        "epubcfi()",
+        "/6/2!/4/2/1:0",
+        "epubcfi(/6/2!/4/2/1:0)extra",
+        "epubcfi(/6/2!/4/2/1:)",
+        "epubcfi(/6/0!/4)",
+        "epubcfi(/6/02!/4)",
+        "epubcfi(/6/2!/4/2:3)",
+        "epubcfi(/6/2!/4/2/1:3",
+        "epubcfi(/6/2!!/4)",
+        "epubcfi(!/4/2/1:0)",
+        "epubcfi(/1:0)",
+        "epubcfi(/6/2!/4/2[bad id]/1:0)",
+        "epubcfi(/6/2!/4/2[a,b]/1:0)",
+        "epubcfi(/6/2!/4/2/1[words]:0)",
+        "epubcfi(/6/2!/4/2/1:0,/4/2/1:5)",
+        "epubcfi(/6/2!/4/2/1,:8,:4)",
+        "epubcfi(/6/2!/4/2,:0,/1:5)",
+        "epubcfi(/6/2!/4/2/1:0~5)",
+        "epubcfi(/6/2!/4/2/1:0@1:2)",
+        "epubcfi(/6/2!/4/2/1:9999999999)",
+    ]
+    for name in broken {
+        assert !parse(name).ok
+        assert !reply(name, "").valid
+    }
+}

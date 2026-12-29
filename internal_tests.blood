@@ -1,0 +1,7 @@
+namespace epub.internal
+
+test "path resolving" {
+    assert resolve("EPUB", "text/ch1.xhtml") == "EPUB/text/ch1.xhtml"
+    assert resolve("EPUB/text", "../media/a%20b.jpg") == "EPUB/media/a b.jpg"
+    assert resolve("", "content.opf") == "content.opf"
+}

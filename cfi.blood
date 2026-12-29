@@ -1,0 +1,506 @@
+namespace epub.cfi
+
+// Naming a place: EPUB CFI. A place in a book is named the
+// standard way, epubcfi(...): even steps walk child elements (the
+// first is /2, the second /4), odd steps name the text before,
+// between, or after them, a step may carry the element's own id
+// in brackets, ! steps into the chapter file the spine points at,
+// and :n counts characters (UTF-16 units, as the specification
+// counts) into a text step. A range names the path both ends
+// share, then each end relative to it:
+// epubcfi(/6/2!/4/2/1,:4,:8). Temporal and spatial offsets
+// (~ and @) are not places in a reflowable book, so they are
+// refused here.
+
+// The answer to {"cmd":"cfi"}: whether a place name is well formed,
+// its canonical spelling, its two ends, and how it orders against
+// another one (-1 before, 0 same place, 1 after).
+@derive(std.Json)
+pub struct Reply {
+    pub ok: bool,
+    pub error: str,
+    pub valid: bool,
+    pub is_range: bool,
+    pub canonical: str,
+    pub start: str,
+    pub end: str,
+    pub order: i64,
+    pub other_valid: bool,
+}
+
+pub struct Step {
+    pub index: u64,
+    pub id: str,
+    pub indirect: bool,
+}
+
+pub struct Point {
+    pub steps: Vec<Step>,
+    pub offset: u64,
+    pub has_offset: bool,
+    pub assertion: str,
+}
+
+pub struct Cfi {
+    pub ok: bool,
+    pub is_range: bool,
+    pub start: Point,
+    pub end: Point,
+}
+
+priv fn empty_point() -> Point {
+    Point { steps: [], offset: 0, has_offset: false, assertion: "" }
+}
+
+priv fn bad_cfi() -> Cfi {
+    Cfi { ok: false, is_range: false, start: empty_point(), end: empty_point() }
+}
+
+// One number in a place name: digits only, no leading zero unless the
+// number itself is zero, and never absurdly large.
+priv fn cfi_number(s: str, at: u64) -> (u64, u64, bool) {
+    let value: u64 = 0
+    let digits: u64 = 0
+    let first: u32 = 0
+    let pos = at
+    loop {
+        let cp = epub.internal.cp_at(s, pos)
+        if cp < 48 || cp > 57 {
+            break
+        }
+        if digits == 0 {
+            first = cp
+        }
+        value = value * 10 + (cp - 48).to_u64()
+        if value > 1000000000 {
+            return (0, pos, false)
+        }
+        digits += 1
+        pos += 1
+    }
+    if digits == 0 || (digits > 1 && first == 48) {
+        return (0, pos, false)
+    }
+    (value, pos, true)
+}
+
+// The bracketed part after a step: an element id, or the words
+// expected beside a character offset. The characters ^ [ ] ( ) , ; =
+// must be escaped with a caret, as the specification writes them.
+priv fn cfi_assertion(s: str, at: u64) -> (str, u64, bool) {
+    // s[at] is '['; the answer ends just past the closing ']'.
+    let out = ""
+    let pos = at + 1
+    loop {
+        if pos >= s.len() {
+            return ("", pos, false)
+        }
+        let cp = epub.internal.cp_at(s, pos)
+        let clen = epub.internal.char_len_at(s, pos)
+        if cp == 93 {
+            if out.is_empty() {
+                return ("", pos, false)
+            }
+            return (out, pos + 1, true)
+        }
+        if cp == 94 {
+            let next = epub.internal.cp_at(s, pos + 1)
+            if next != 94 && next != 91 && next != 93 && next != 40
+                && next != 41 && next != 44 && next != 59 && next != 61 {
+                return ("", pos, false)
+            }
+            out.push(s[pos + 1..pos + 2])
+            pos += 2
+            continue
+        }
+        if cp <= 32 || cp == 91 || cp == 40 || cp == 41 || cp == 44
+            || cp == 59 || cp == 61 {
+            return ("", pos, false)
+        }
+        out.push(s[pos..pos + clen])
+        pos += clen
+    }
+}
+
+// One path: steps, then maybe a character offset. A range end may
+// also be only an offset, when the shared path already ends in text.
+// The first step of a whole place may not be an indirection or a
+// text step; a range end may start with either.
+priv fn cfi_path(s: str, local: bool) -> (Point, bool) {
+    let point = empty_point()
+    if s.is_empty() {
+        return (point, false)
+    }
+    let pos: u64 = 0
+    if epub.internal.cp_at(s, 0) == 58 {
+        if !local {
+            return (point, false)
+        }
+        let num = cfi_number(s, 1)
+        if !num.2 {
+            return (point, false)
+        }
+        point.offset = num.0
+        point.has_offset = true
+        pos = num.1
+        if epub.internal.cp_at(s, pos) == 91 {
+            let found = cfi_assertion(s, pos)
+            if !found.2 {
+                return (point, false)
+            }
+            point.assertion = found.0
+            pos = found.1
+        }
+        return (point, pos == s.len())
+    }
+    loop {
+        if pos >= s.len() {
+            break
+        }
+        let indirect = false
+        if epub.internal.cp_at(s, pos) == 33 {
+            if point.steps.len() == 0 && !local {
+                return (point, false)
+            }
+            indirect = true
+            pos += 1
+        }
+        if epub.internal.cp_at(s, pos) != 47 {
+            return (point, false)
+        }
+        pos += 1
+        let num = cfi_number(s, pos)
+        if !num.2 || num.0 == 0 {
+            return (point, false)
+        }
+        let index = num.0
+        pos = num.1
+        if point.steps.len() == 0 && !local && index % 2 == 1 {
+            return (point, false)
+        }
+        let id = ""
+        if epub.internal.cp_at(s, pos) == 91 {
+            if index % 2 == 1 {
+                return (point, false)
+            }
+            let found = cfi_assertion(s, pos)
+            if !found.2 {
+                return (point, false)
+            }
+            id = found.0
+            pos = found.1
+        }
+        point.steps.push(Step { index, id, indirect })
+        if epub.internal.cp_at(s, pos) == 58 {
+            if index % 2 == 0 {
+                return (point, false)
+            }
+            let off = cfi_number(s, pos + 1)
+            if !off.2 {
+                return (point, false)
+            }
+            point.offset = off.0
+            point.has_offset = true
+            pos = off.1
+            if epub.internal.cp_at(s, pos) == 91 {
+                let found = cfi_assertion(s, pos)
+                if !found.2 {
+                    return (point, false)
+                }
+                point.assertion = found.0
+                pos = found.1
+            }
+            break
+        }
+    }
+    (point, pos == s.len() && point.steps.len() > 0)
+}
+
+priv fn compare_points(a: Point, b: Point) -> i64 {
+    let shared = if a.steps.len() < b.steps.len() {
+        a.steps.len()
+    } else {
+        b.steps.len()
+    }
+    for i in 0..shared {
+        if a.steps[i].index != b.steps[i].index {
+            if a.steps[i].index < b.steps[i].index {
+                return -1
+            }
+            return 1
+        }
+    }
+    if a.steps.len() != b.steps.len() {
+        // An element stands before everything inside it.
+        if a.steps.len() < b.steps.len() {
+            return -1
+        }
+        return 1
+    }
+    let ao = if a.has_offset { a.offset } else { 0 }
+    let bo = if b.has_offset { b.offset } else { 0 }
+    if ao < bo {
+        return -1
+    }
+    if ao > bo {
+        return 1
+    }
+    0
+}
+
+/// Order two places: -1 before, 0 the same place, 1 after.
+/// Ids and the indirection mark do not move a place.
+pub fn compare(a: Cfi, b: Cfi) -> i64 {
+    let first = compare_points(a.start, b.start)
+    if first != 0 {
+        return first
+    }
+    compare_points(a.end, b.end)
+}
+
+/// Parse a place name. `ok` is false for anything malformed;
+/// a range carries both ends, a point carries itself twice.
+pub fn parse(s: str) -> Cfi {
+    if s.len() < 10 || s.len() > 4096 || !s.starts_with("epubcfi(")
+        || !s.ends_with(")") {
+        return bad_cfi()
+    }
+    let inner = s[8..s.len() - 1]
+    // Split on the commas that separate a range's three paths,
+    // leaving commas inside bracketed assertions alone.
+    let parts: Vec<str> = []
+    let depth: u64 = 0
+    let from: u64 = 0
+    let pos: u64 = 0
+    loop {
+        if pos >= inner.len() {
+            break
+        }
+        let cp = epub.internal.cp_at(inner, pos)
+        if cp == 94 && depth > 0 {
+            pos += 2
+            continue
+        }
+        if cp == 91 {
+            depth += 1
+        } else if cp == 93 {
+            if depth == 0 {
+                return bad_cfi()
+            }
+            depth -= 1
+        } else if cp == 44 && depth == 0 {
+            parts.push(inner[from..pos].clone())
+            from = pos + 1
+        }
+        pos += epub.internal.char_len_at(inner, pos)
+    }
+    if depth != 0 {
+        return bad_cfi()
+    }
+    parts.push(inner[from..inner.len()].clone())
+    if parts.len() == 1 {
+        let found = cfi_path(parts[0], false)
+        if !found.1 {
+            return bad_cfi()
+        }
+        return Cfi {
+            ok: true, is_range: false,
+            start: found.0.clone(), end: found.0,
+        }
+    }
+    if parts.len() != 3 {
+        return bad_cfi()
+    }
+    let parent = cfi_path(parts[0], false)
+    if !parent.1 || parent.0.has_offset {
+        return bad_cfi()
+    }
+    let ends: Vec<Point> = []
+    for i in 1..3 {
+        let local = cfi_path(parts[i], true)
+        if !local.1 {
+            return bad_cfi()
+        }
+        if local.0.steps.len() == 0 {
+            // Only an offset: the shared path must end in text.
+            let last = parent.0.steps[parent.0.steps.len() - 1]
+            if last.index % 2 == 0 {
+                return bad_cfi()
+            }
+        }
+        let point = empty_point()
+        for i in 0..parent.0.steps.len() {
+            point.steps.push(parent.0.steps[i].clone())
+        }
+        for i in 0..local.0.steps.len() {
+            point.steps.push(local.0.steps[i].clone())
+        }
+        point.offset = local.0.offset
+        point.has_offset = local.0.has_offset
+        point.assertion = local.0.assertion.clone()
+        ends.push(point)
+    }
+    if compare_points(ends[0], ends[1]) > 0 {
+        return bad_cfi()
+    }
+    Cfi { ok: true, is_range: true, start: ends[0].clone(), end: ends[1].clone() }
+}
+
+priv fn step_text(step: Step) -> str {
+    let out = if step.indirect { "!/${step.index}" } else { "/${step.index}" }
+    if !step.id.is_empty() {
+        let id = epub.internal.escape_assertion(step.id)
+        out.push("[$id]")
+    }
+    out
+}
+
+priv fn steps_text(steps: Vec<Step>, from: u64) -> str {
+    let out = ""
+    for i in from..steps.len() {
+        out.push(step_text(steps[i]))
+    }
+    out
+}
+
+priv fn offset_text(point: Point) -> str {
+    if !point.has_offset {
+        return ""
+    }
+    let out = ":${point.offset}"
+    if !point.assertion.is_empty() {
+        let words = epub.internal.escape_assertion(point.assertion)
+        out.push("[$words]")
+    }
+    out
+}
+
+/// The spelling of one end of a place, as a point.
+pub fn point_text(point: Point) -> str {
+    let steps = steps_text(point.steps, 0)
+    let offset = offset_text(point)
+    "epubcfi($steps$offset)"
+}
+
+// The range spelling: the path both ends share, then each end
+// relative to it. Ends that share nothing have no range spelling.
+/// The range spelling of two ends, or "" when they share
+/// no path and so have no range spelling.
+pub fn range_text(start: Point, end: Point) -> str {
+    let shared: u64 = 0
+    loop {
+        if shared >= start.steps.len() || shared >= end.steps.len() {
+            break
+        }
+        let a = start.steps[shared]
+        let b = end.steps[shared]
+        if a.index != b.index || a.id != b.id || a.indirect != b.indirect {
+            break
+        }
+        shared += 1
+    }
+    if shared == 0 {
+        return ""
+    }
+    let same_steps = shared == start.steps.len()
+        && shared == end.steps.len()
+    if !same_steps
+        && (shared == start.steps.len() || shared == end.steps.len()) {
+        // One end is the other's ancestor: share one step less, so
+        // both ends still name a step of their own.
+        shared -= 1
+        if shared == 0 {
+            return ""
+        }
+    }
+    if same_steps && !(start.has_offset && end.has_offset) {
+        if shared <= 1 {
+            return ""
+        }
+        shared -= 1
+    }
+    let parent = steps_text(start.steps, 0)
+    let kept = steps_text(start.steps, shared)
+    parent = parent[0..parent.len() - kept.len()].clone()
+    let start_local = steps_text(start.steps, shared)
+    let end_local = steps_text(end.steps, shared)
+    let start_off = offset_text(start)
+    let end_off = offset_text(end)
+    "epubcfi($parent,$start_local$start_off,$end_local$end_off)"
+}
+
+/// The canonical spelling of a parsed place name.
+pub fn text(cfi: Cfi) -> str {
+    if cfi.is_range {
+        return range_text(cfi.start, cfi.end)
+    }
+    point_text(cfi.start)
+}
+
+/// Check a place name and order it against another:
+/// validity, canonical spelling, both ends, and the order
+/// (-1 before, 0 same place, 1 after).
+pub fn reply(name: str, other: str) -> Reply {
+    let found = parse(name)
+    if !found.ok {
+        return Reply {
+            ok: false, error: "cfi", valid: false, is_range: false,
+            canonical: "", start: "", end: "", order: 0,
+            other_valid: false,
+        }
+    }
+    let order: i64 = 0
+    let other_valid = false
+    let ok = true
+    if !other.is_empty() {
+        let second = parse(other)
+        other_valid = second.ok
+        if second.ok {
+            order = compare(found, second)
+        } else {
+            ok = false
+        }
+    }
+    Reply {
+        ok,
+        error: if ok { "" } else { "cfi" },
+        valid: true,
+        is_range: found.is_range,
+        canonical: text(found),
+        start: point_text(found.start),
+        end: point_text(found.end),
+        order,
+        other_valid,
+    }
+}
+
+// A path with its bracketed ids taken out, so a place name that
+// leaves the ids off still finds its text.
+/// A CFI path with its bracketed ids taken out.
+pub fn strip_assertions(path: str) -> str {
+    let out = ""
+    let depth: u64 = 0
+    let at: u64 = 0
+    loop {
+        if at >= path.len() {
+            break
+        }
+        let cp = epub.internal.cp_at(path, at)
+        let clen = epub.internal.char_len_at(path, at)
+        if cp == 94 && depth > 0 {
+            at += 2
+            continue
+        }
+        if cp == 91 {
+            depth += 1
+        } else if cp == 93 {
+            if depth > 0 {
+                depth -= 1
+            }
+        } else if depth == 0 {
+            out.push(path[at..at + clen])
+        }
+        at += clen
+    }
+    out
+}

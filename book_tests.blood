@@ -1,0 +1,120 @@
+namespace epub.book
+
+test "contents from a nav page" {
+    let nav = "<html><body><nav epub:type=\"toc\"><ol><li><a href=\"ch1.xhtml\">One</a><ol><li><a href=\"ch1.xhtml#s2\">Part</a></li></ol></li><li><a href=\"ch2.xhtml\">Two</a></li></ol></nav></body></html>"
+    let toc = parse_toc_nav(epub.internal.parse_xml(nav), "EPUB")
+    assert toc.len() == 3
+    assert toc[0].label == "One" && toc[0].href == "EPUB/ch1.xhtml"
+    assert toc[1].depth == 1 && toc[1].href == "EPUB/ch1.xhtml#s2"
+}
+
+test "a whole small book" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<?xml version=\"1.0\"?><container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Small Book</dc:title><dc:creator>Ada</dc:creator><dc:language>en</dc:language></metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine page-progression-direction=\"rtl\"><itemref idref=\"c1\"/></spine></package>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/nav.xhtml",
+        "<html><body><nav epub:type=\"toc\"><ol><li><a href=\"ch1.xhtml\">Start</a></li></ol></nav></body></html>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><body><p>Hello reader</p></body></html>", .Deflated)
+    let bytes = archive.to_bytes()
+    let book = open(bytes)
+    assert book.ok
+    assert book.title == "Small Book"
+    assert book.author == "Ada"
+    assert book.direction == "rtl"
+    assert book.chapters.len() == 1
+    assert book.toc.len() == 1 && book.toc[0].label == "Start"
+    assert book.chapters[0].title == "Start"
+}
+
+test "words and chapter cfi in the bundle" {
+    let book = open(epub.testsupport.small_book_bytes())
+    assert book.ok
+    assert book.chapters[0].words == 8
+    assert book.chapters[1].words == 7
+    assert book.total_words == 15
+    assert book.chapters[1].cfi == "epubcfi(/6/4!/4)"
+}
+
+test "rich metadata, landmarks, and printed pages" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive,
+        "META-INF/com.apple.ibooks.display-options.xml",
+        "<?xml version=\"1.0\"?><display_options><platform name=\"*\"><option name=\"fixed-layout\">true</option><option name=\"open-to-spread\">true</option></platform></display_options>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package unique-identifier=\"bookid\"><metadata><dc:identifier id=\"bookid\">urn:uuid:rich-1</dc:identifier><dc:identifier opf:scheme=\"ISBN\">978-602-000-000-1</dc:identifier><dc:title>Rich Book</dc:title><dc:creator>Ada</dc:creator><dc:language>id</dc:language><dc:description>&lt;p&gt;A &lt;b&gt;warm&lt;/b&gt; story.&lt;/p&gt;</dc:description><dc:publisher>Warm Press</dc:publisher><dc:rights>Copyright Ada</dc:rights><dc:date>2024-05-01</dc:date><meta property=\"dcterms:modified\">2025-01-02T03:04:05Z</meta><meta property=\"rendition:viewport\">width=600, height=800</meta><meta property=\"rendition:orientation\">landscape</meta><meta property=\"rendition:flow\">paginated</meta><meta property=\"rendition:spread\">both</meta><meta property=\"rendition:spread\" refines=\"#c1\">none</meta></metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c2\" href=\"ch2.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"c2\"/></spine><guide><reference type=\"index\" title=\"Index\" href=\"ch2.xhtml#idx\"/><reference type=\"text\" title=\"Start\" href=\"ch1.xhtml\"/></guide></package>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/nav.xhtml",
+        "<html><body><nav epub:type=\"toc\"><ol><li><a href=\"ch1.xhtml\">One</a></li><li><a href=\"ch2.xhtml\">Two</a></li></ol></nav><nav epub:type=\"landmarks\"><ol><li><a epub:type=\"cover\" href=\"ch1.xhtml\">Cover</a></li><li><a epub:type=\"bodymatter\" href=\"ch1.xhtml#start\">Start of the story</a></li></ol></nav><nav epub:type=\"page-list\"><ol><li><a href=\"ch1.xhtml#start\">1</a></li><li><a href=\"ch1.xhtml#p2\">2</a></li><li><a href=\"ch2.xhtml\">3</a></li></ol></nav></body></html>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><body><p id=\"start\">Hello</p><p id=\"p2\">Page two</p></body></html>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/ch2.xhtml",
+        "<html><body><p id=\"idx\">Index words</p></body></html>", .Deflated)
+    let book = open(archive.to_bytes())
+    assert book.ok
+    assert book.description == "A warm story."
+    assert book.publisher == "Warm Press"
+    assert book.identifier == "urn:uuid:rich-1"
+    assert book.isbn == "978-602-000-000-1"
+    assert book.rights == "Copyright Ada"
+    assert book.published == "2024-05-01"
+    assert book.modified == "2025-01-02T03:04:05Z"
+    assert book.layout == "fixed"
+    assert book.viewport == "width=600, height=800"
+    assert book.orientation == "landscape"
+    assert book.flow == "paginated"
+    assert book.spread == "both"
+    assert book.toc.len() == 2
+    assert book.landmarks.len() == 4
+    assert book.landmarks[1].kind == "bodymatter"
+    assert book.landmarks[1].label == "Start of the story"
+    assert book.landmarks[1].href == "EPUB/ch1.xhtml#start"
+    assert book.landmarks[2].kind == "index"
+    assert book.landmarks[3].kind == "text"
+    assert book.page_list.len() == 3
+    assert book.page_list[1].label == "2"
+    assert book.page_list[1].href == "EPUB/ch1.xhtml#p2"
+}
+
+test "older guide and printed pages, isbn by shape" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "OEBPS/content.opf",
+        "<package unique-identifier=\"id\"><metadata><dc:identifier id=\"id\">9786020000002</dc:identifier><dc:title>Old Book</dc:title><dc:date opf:event=\"publication\">1999</dc:date></metadata><manifest><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine toc=\"ncx\"><itemref idref=\"c1\"/></spine><guide><reference type=\"text\" title=\"Beginning\" href=\"ch1.xhtml\"/></guide></package>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "OEBPS/toc.ncx",
+        "<ncx><navMap><navPoint id=\"n1\"><navLabel><text>One</text></navLabel><content src=\"ch1.xhtml\"/></navPoint></navMap><pageList><pageTarget id=\"p1\" type=\"normal\" value=\"7\"><navLabel><text>7</text></navLabel><content src=\"ch1.xhtml#p7\"/></pageTarget><pageTarget id=\"p2\" type=\"normal\" value=\"8\"><navLabel><text>8</text></navLabel><content src=\"ch1.xhtml#p8\"/></pageTarget></pageList></ncx>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "OEBPS/ch1.xhtml",
+        "<html><body><p id=\"p7\">Seven</p><p id=\"p8\">Eight</p></body></html>",
+        .Deflated)
+    let book = open(archive.to_bytes())
+    assert book.ok
+    assert book.isbn == "9786020000002"
+    assert book.published == "1999"
+    assert book.toc.len() == 1 && book.toc[0].label == "One"
+    assert book.landmarks.len() == 1
+    assert book.landmarks[0].kind == "text"
+    assert book.landmarks[0].label == "Beginning"
+    assert book.page_list.len() == 2
+    assert book.page_list[0].label == "7"
+    assert book.page_list[0].href == "OEBPS/ch1.xhtml#p7"
+    assert isbn_of("urn:isbn:9791090636071", "") == "9791090636071"
+    assert isbn_of("urn:uuid:abc", "") == ""
+}

@@ -1,0 +1,154 @@
+namespace epub.fonts
+
+// Embedded fonts, lightly scrambled. Some books scramble their
+// embedded fonts so the font file cannot simply be lifted out.
+// Two scrambles are standard, and neither is a lock on the book:
+// the IDPF one XORs the first 1040 bytes with the SHA-1 of the
+// book's identifier (whitespace removed), the Adobe one XORs the
+// first 1024 bytes with the identifier's UUID bytes (or the MD5
+// of the identifier when it is not a UUID). Anything else named
+// in encryption.xml is a real lock, and the book stays locked.
+
+pub struct Scrambled {
+    pub path: str,
+    pub scheme: str,
+}
+
+/// Read encryption.xml: the scrambled entries, and
+/// whether every entry is a font scramble that can be undone.
+/// A malformed or unknown entry answers false: locked.
+pub fn parse_scrambled(source: str) -> (Vec<Scrambled>, bool) {
+    // The entries, and whether every entry is a font scramble we
+    // can undo. A malformed or unknown entry means locked.
+    let out: Vec<Scrambled> = []
+    let algorithm = ""
+    let uri = ""
+    let inside = false
+    for ev in epub.internal.parse_xml(source) {
+        if ev.kind == 0 && ev.name == "EncryptedData" {
+            inside = true
+            algorithm = ""
+            uri = ""
+        }
+        if inside && (ev.kind == 0 || ev.kind == 2)
+            && ev.name == "EncryptionMethod" {
+            algorithm = epub.internal.attr_of(ev, "Algorithm")
+        }
+        if inside && (ev.kind == 0 || ev.kind == 2)
+            && ev.name == "CipherReference" {
+            uri = epub.internal.attr_of(ev, "URI")
+        }
+        if ev.kind == 1 && ev.name == "EncryptedData" {
+            let scheme = if algorithm
+                == "http://www.idpf.org/2008/embedding" {
+                "idpf"
+            } else if algorithm == "http://ns.adobe.com/pdf/enc#RC" {
+                "adobe"
+            } else {
+                ""
+            }
+            if scheme.is_empty() || uri.is_empty() {
+                return ([], false)
+            }
+            out.push(Scrambled { path: epub.internal.resolve("", uri), scheme })
+            inside = false
+        }
+    }
+    (out, true)
+}
+
+/// Undo one font scramble: "idpf" or "adobe", keyed by
+/// the book's identifier. Any other scheme name is read as
+/// the Adobe one, so check the scheme first (parse_scrambled
+/// only ever answers these two).
+pub fn unscramble(bytes: Vec<u8>, scheme: str, identifier: str) -> Vec<u8> {
+    let key: Vec<u8> = []
+    let span: u64 = 0
+    if scheme == "idpf" {
+        let clean = ""
+        let at: u64 = 0
+        loop {
+            if at >= identifier.len() {
+                break
+            }
+            let c = identifier.byte(at)
+            if c != 32 && c != 9 && c != 10 && c != 13 {
+                clean.push(identifier[at..at + 1])
+            }
+            at += 1
+        }
+        let digest = std.crypto.sha1(std.bytes.of_str(clean).view_of())
+        for i in 0..20 {
+            key.push(digest[i])
+        }
+        span = 1040
+    } else {
+        // Adobe: the UUID inside the identifier, byte for byte.
+        let hex = ""
+        let body = identifier.trim()
+        let lowered = epub.internal.lower_ascii(body)
+        if lowered.starts_with("urn:uuid:") {
+            body = body[9..body.len()].trim().clone()
+        }
+        let at: u64 = 0
+        loop {
+            if at >= body.len() {
+                break
+            }
+            let c = body.byte(at)
+            if c != 45 {
+                hex.push(body[at..at + 1])
+            }
+            at += 1
+        }
+        let uuid_ok = hex.len() == 32
+        if uuid_ok {
+            let i: u64 = 0
+            loop {
+                if i >= 32 {
+                    break
+                }
+                let hi = epub.internal.hex_val(hex.byte(i))
+                let lo = epub.internal.hex_val(hex.byte(i + 1))
+                let c = hex.byte(i)
+                let d = hex.byte(i + 1)
+                let hexish = (c >= 48 && c <= 57)
+                    || (c >= 97 && c <= 102) || (c >= 65 && c <= 70)
+                let hexish2 = (d >= 48 && d <= 57)
+                    || (d >= 97 && d <= 102) || (d >= 65 && d <= 70)
+                if !hexish || !hexish2 {
+                    uuid_ok = false
+                    break
+                }
+                key.push((hi * 16 + lo).to_u8())
+                i += 2
+            }
+        }
+        if !uuid_ok || key.len() != 16 {
+            key = []
+            let digest = std.crypto.md5(
+                std.bytes.of_str(identifier).view_of())
+            for i in 0..16 {
+                key.push(digest[i])
+            }
+        }
+        span = 1024
+    }
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() {
+        if i < span && key.len() > 0 {
+            out.push(bytes[i] ^ key[i % key.len()])
+        } else {
+            out.push(bytes[i])
+        }
+    }
+    out
+}
+
+/// Whether a manifest media type names a font.
+pub fn is_font_type(media_type: str) -> bool {
+    media_type.contains("font")
+        || media_type == "application/vnd.ms-opentype"
+        || media_type == "application/x-font-ttf"
+        || media_type == "application/x-font-otf"
+}

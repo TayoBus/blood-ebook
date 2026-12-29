@@ -1,0 +1,553 @@
+namespace epub.internal
+
+// Shared plumbing for the epub package: the XML event scan every
+// module reads, path and text helpers, and the chapter-text model
+// (shown text, paragraphs, and where each run sits for CFI paths).
+// Public only because Blood keeps `priv` inside one namespace;
+// this namespace is internal and not a stable API.
+
+pub struct Attr {
+    pub name: str,
+    pub value: str,
+}
+
+pub struct Ev {
+    pub kind: u64,
+    pub name: str,
+    pub attrs: Vec<Attr>,
+    pub text: str,
+}
+
+pub fn attr_of(ev: Ev, name: str) -> str {
+    for a in ev.attrs {
+        if a.name == name {
+            return a.value.clone()
+        }
+    }
+    ""
+}
+
+pub fn parse_xml(source: str) -> Vec<Ev> {
+    let data = std.bytes.of_str(source)
+    let scanner = xml.Scanner.new()
+    scanner.push(data)
+    scanner.finish()
+    let out: Vec<Ev> = []
+    loop {
+        let step = (try scanner.next()).ok() ?? return out
+        match step {
+            .Eof => break,
+            .NeedMore => break,
+            .Token { token } => {
+                let buf = scanner.buffer()
+                let kind: u64 = match token.kind {
+                    .StartTag => 0,
+                    .EndTag => 1,
+                    .EmptyTag => 2,
+                    .Text => 3,
+                    .Cdata => 3,
+                    _ => 9,
+                }
+                if kind == 9 {
+                    continue
+                }
+                let name = std.text.from_utf8_slice(token.local(buf)) ?? ""
+                let attrs: Vec<Attr> = []
+                if kind == 0 || kind == 2 {
+                    let it = token.attrs(buf)
+                    loop {
+                        let next = it.next(buf)
+                        if next is .None {
+                            break
+                        }
+                        if next is .Some(a) {
+                            let an = std.text.from_utf8_slice(a.local(buf)) ?? ""
+                            attrs.push(Attr { name: an, value: a.value(buf) })
+                        }
+                    }
+                }
+                let text = if kind == 3 {
+                    xml.decode(token.content(buf))
+                } else {
+                    ""
+                }
+                out.push(Ev { kind, name, attrs, text })
+            },
+        }
+    }
+    out
+}
+
+pub fn hex_val(c: u8) -> u64 {
+    if c >= 48 && c <= 57 {
+        return (c - 48).to_u64()
+    }
+    if c >= 97 && c <= 102 {
+        return (c - 87).to_u64()
+    }
+    if c >= 65 && c <= 70 {
+        return (c - 55).to_u64()
+    }
+    0
+}
+
+pub fn percent_decode(s: str) -> str {
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    loop {
+        if i >= s.len() {
+            break
+        }
+        let c = s.byte(i)
+        if c == 37 && i + 2 < s.len() {
+            bytes.push((hex_val(s.byte(i + 1)) * 16 + hex_val(s.byte(i + 2))).to_u8())
+            i += 3
+        } else {
+            bytes.push(c)
+            i += 1
+        }
+    }
+    std.text.from_utf8(bytes) ?? s.clone()
+}
+
+pub fn dir_of(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() <= 1 {
+        return ""
+    }
+    std.text.join(parts.slice(0, parts.len() - 1), "/")
+}
+
+pub fn resolve(base_dir: str, href: str) -> str {
+    let clean = percent_decode(href)
+    let joined = if base_dir.is_empty() || clean.starts_with("/") {
+        clean.trim()
+    } else {
+        "$base_dir/$clean"
+    }
+    let out: Vec<str> = []
+    for part in joined.split("/") {
+        if part.is_empty() || part == "." {
+            continue
+        }
+        if part == ".." {
+            if out.len() > 0 {
+                let _ = (try out.pop()).ok() ?? ""
+            }
+            continue
+        }
+        out.push(part.clone())
+    }
+    std.text.join(out, "/")
+}
+
+pub fn split_fragment(href: str) -> (str, str) {
+    let idx = (try href.find("#")).ok() ?? return (href.clone(), "")
+    (href[0..idx].clone(), href[idx..href.len()].clone())
+}
+
+pub fn has_prop(properties: str, want: str) -> bool {
+    for p in properties.split(" ") {
+        if p == want {
+            return true
+        }
+    }
+    false
+}
+
+pub fn lower_ascii(s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        if at >= s.len() {
+            break
+        }
+        let d = std.text.decode_char(s, at)
+        if d.c >= 65 && d.c <= 90 {
+            out.push(std.text.from_scalar(d.c + 32))
+        } else {
+            out.push(s[at..at + d.len])
+        }
+        at += d.len
+    }
+    out
+}
+
+pub fn first_token(s: str) -> str {
+    for p in s.split(" ") {
+        if !p.is_empty() {
+            return p.clone()
+        }
+    }
+    ""
+}
+
+// Book descriptions often arrive as escaped markup; the reader
+// should see the words, not the tags around them.
+pub fn strip_tags(s: str) -> str {
+    let out = ""
+    let inside = false
+    let at: u64 = 0
+    loop {
+        if at >= s.len() {
+            break
+        }
+        let d = std.text.decode_char(s, at)
+        if d.c == 60 {
+            inside = true
+            out.push(" ")
+        } else if d.c == 62 {
+            inside = false
+        } else if !inside {
+            out.push(s[at..at + d.len])
+        }
+        at += d.len
+    }
+    out
+}
+
+pub fn clean_text(s: str) -> str {
+    let collapsed = ""
+    push_collapsed(mut collapsed, strip_tags(s))
+    collapsed.trim().clone()
+}
+
+pub fn cp_at(s: str, at: u64) -> u32 {
+    if at >= s.len() {
+        return 0
+    }
+    std.text.decode_char(s, at).c
+}
+
+pub fn char_len_at(s: str, at: u64) -> u64 {
+    if at >= s.len() {
+        return 0
+    }
+    std.text.decode_char(s, at).len
+}
+
+pub fn escape_assertion(id: str) -> str {
+    let out = ""
+    let pos: u64 = 0
+    loop {
+        if pos >= id.len() {
+            break
+        }
+        let cp = cp_at(id, pos)
+        let clen = char_len_at(id, pos)
+        if cp == 94 || cp == 91 || cp == 93 || cp == 40 || cp == 41
+            || cp == 44 || cp == 59 || cp == 61 {
+            out.push("^")
+        }
+        out.push(id[pos..pos + clen])
+        pos += clen
+    }
+    out
+}
+
+@derive(Copy)
+pub struct ParaMark {
+    pub at: u64,
+}
+
+// One run of chapter text as it was written, and where its words
+// landed in the collapsed display text. `path` is the CFI path from
+// the body to this text step; `base` counts the characters of the
+// same text step that earlier runs already carried (a comment or an
+// entity can split one text step into several runs).
+pub struct TextSeg {
+    pub at: u64,
+    pub len: u64,
+    pub path: str,
+    pub raw: str,
+    pub base: u64,
+    pub space_before: bool,
+}
+
+pub struct ChapterText {
+    pub display: str,
+    pub paras: Vec<ParaMark>,
+    pub segs: Vec<TextSeg>,
+}
+
+pub fn is_block(name: str) -> bool {
+    name == "p" || name == "div" || name == "li" || name == "h1"
+        || name == "h2" || name == "h3" || name == "h4" || name == "h5"
+        || name == "h6" || name == "td" || name == "blockquote"
+        || name == "section" || name == "article" || name == "header"
+        || name == "footer" || name == "nav" || name == "tr"
+        || name == "figcaption" || name == "pre"
+}
+
+pub fn is_space_cp(cp: u32) -> bool {
+    cp == 32 || cp == 9 || cp == 10 || cp == 13 || cp == 160
+        || cp == 8192 || cp == 8193 || cp == 8194 || cp == 8195
+        || cp == 8196 || cp == 8197 || cp == 8198 || cp == 8199
+        || cp == 8200 || cp == 8201 || cp == 8202 || cp == 8239
+        || cp == 8287 || cp == 12288 || cp == 65279
+}
+
+pub fn push_space(mut out: str) {
+    if !out.is_empty() && !out.ends_with(" ") {
+        out.push(" ")
+    }
+}
+
+pub fn push_collapsed(mut out: str, text: str) {
+    let at: u64 = 0
+    loop {
+        if at >= text.len() {
+            break
+        }
+        let d = std.text.decode_char(text, at)
+        if is_space_cp(d.c) {
+            push_space(mut out)
+        } else {
+            out.push(text[at..at + d.len])
+        }
+        at += d.len
+    }
+}
+
+pub fn utf16_len(text: str) -> u64 {
+    let total: u64 = 0
+    let at: u64 = 0
+    loop {
+        if at >= text.len() {
+            break
+        }
+        let d = std.text.decode_char(text, at)
+        total += if d.c > 65535 { 2 } else { 1 }
+        at += d.len
+    }
+    total
+}
+
+pub fn chapter_text(html: str) -> ChapterText {
+    let events = parse_xml(html)
+    let has_body = false
+    for ev in events {
+        if ev.name == "body" {
+            has_body = true
+        }
+    }
+    let display = ""
+    let paras: Vec<ParaMark> = []
+    let segs: Vec<TextSeg> = []
+    let in_body = !has_body
+    let skip_depth: u64 = 0
+    // Element stack for CFI paths: names, own step, own id, and how
+    // many element children each has had so far. The first element
+    // child is step /2, the second /4; the text before the first is
+    // step /1, between the first and second /3, and so on.
+    let stack_names: Vec<str> = []
+    let stack_steps: Vec<u64> = []
+    let stack_ids: Vec<str> = []
+    let stack_kids: Vec<u64> = []
+    // The text step currently being read, if the last event was text
+    // in it: its path and how many characters it already carries.
+    let run_path = ""
+    let run_chars: u64 = 0
+    let in_run = false
+    for ev in events {
+        if ev.kind == 0 || ev.kind == 2 {
+            in_run = false
+            let parent_kids: u64 = 0
+            if stack_kids.len() > 0 {
+                parent_kids = stack_kids[stack_kids.len() - 1] + 1
+                stack_kids[stack_kids.len() - 1] = parent_kids
+            }
+            let step = if parent_kids == 0 { 2 } else { parent_kids * 2 }
+            if ev.name == "body" {
+                in_body = true
+            }
+            if in_body && skip_depth == 0 {
+                if ev.name == "script" || ev.name == "style"
+                    || ev.name == "noscript" || ev.name == "template" {
+                    if ev.kind == 0 {
+                        skip_depth += 1
+                    }
+                } else {
+                    if is_block(ev.name) || ev.name == "br" {
+                        push_space(mut display)
+                    }
+                    if ev.name == "p" {
+                        paras.push(ParaMark { at: display.len() })
+                    }
+                }
+            } else if skip_depth > 0 && ev.kind == 0 {
+                skip_depth += 1
+            }
+            if ev.kind == 0 {
+                stack_names.push(ev.name.clone())
+                stack_steps.push(step)
+                stack_ids.push(attr_of(ev, "id"))
+                stack_kids.push(0)
+            }
+        }
+        if ev.kind == 3 && in_body && skip_depth == 0 {
+            // The path from the body to this text step. A chapter
+            // with no body element is shown inside one anyway, so
+            // its elements are named as the body's children.
+            let path = "/4"
+            let from: u64 = 0
+            for i in 0..stack_names.len() {
+                if stack_names[i] == "body" {
+                    from = i + 1
+                    if !stack_ids[i].is_empty() {
+                        let id = escape_assertion(stack_ids[i])
+                        path.push("[$id]")
+                    }
+                }
+            }
+            for i in from..stack_names.len() {
+                let st = stack_steps[i]
+                path.push("/$st")
+                if !stack_ids[i].is_empty() {
+                    let id = escape_assertion(stack_ids[i])
+                    path.push("[$id]")
+                }
+            }
+            let kids = if stack_kids.len() > 0 {
+                stack_kids[stack_kids.len() - 1]
+            } else {
+                0
+            }
+            let text_step = kids * 2 + 1
+            path.push("/$text_step")
+            let base: u64 = 0
+            if in_run && run_path == path {
+                base = run_chars
+            } else {
+                run_path = path.clone()
+                run_chars = 0
+            }
+            run_chars += utf16_len(ev.text)
+            in_run = true
+            let at = display.len()
+            let space_before = display.is_empty() || display.ends_with(" ")
+            push_collapsed(mut display, ev.text)
+            if display.len() > at {
+                segs.push(TextSeg {
+                    at,
+                    len: display.len() - at,
+                    path,
+                    raw: ev.text.clone(),
+                    base,
+                    space_before,
+                })
+            }
+        }
+        if ev.kind == 1 {
+            in_run = false
+            if skip_depth > 0 {
+                skip_depth -= 1
+            } else if in_body && is_block(ev.name) {
+                push_space(mut display)
+            }
+            if ev.name == "body" {
+                in_body = false
+            }
+            if stack_names.len() > 0 {
+                let _ = (try stack_names.pop()).ok() ?? ""
+                let _ = (try stack_steps.pop()).ok() ?? 0
+                let _ = (try stack_ids.pop()).ok() ?? ""
+                let _ = (try stack_kids.pop()).ok() ?? 0
+            }
+        }
+    }
+    ChapterText { display: display.trim().clone(), paras, segs }
+}
+
+pub fn chapter_display(html: str) -> str {
+    chapter_text(html).display
+}
+
+pub fn count_words(display: str) -> u64 {
+    let words: u64 = 0
+    for part in display.split(" ") {
+        if !part.is_empty() {
+            words += 1
+        }
+    }
+    words
+}
+
+pub fn char_slice(s: str, from: u64, to: u64) -> str {
+    let lo = if from > s.len() { s.len() } else { from }
+    let hi = if to > s.len() { s.len() } else { to }
+    if hi <= lo {
+        return ""
+    }
+    s[std.text.floor_char_boundary(s, lo)..std.text.floor_char_boundary(s, hi)].clone()
+}
+
+// Where one display offset sits in the chapter as written. The
+// display collapses whitespace, so a run is walked again the same
+// way to find which written character a display character came
+// from; the answer counts UTF-16 units into the text step.
+pub fn seg_point(chapter: u64, seg: TextSeg, at: u64) -> str {
+    let spine_step = (chapter + 1) * 2
+    let local = at - seg.at
+    let shown: u64 = 0
+    let written: u64 = 0
+    let prev_space = seg.space_before
+    let pos: u64 = 0
+    loop {
+        if pos >= seg.raw.len() {
+            break
+        }
+        let d = std.text.decode_char(seg.raw, pos)
+        let gives: u64 = 0
+        if is_space_cp(d.c) {
+            if !prev_space {
+                gives = 1
+            }
+            prev_space = true
+        } else {
+            gives = d.len
+            prev_space = false
+        }
+        if gives > 0 && shown == local {
+            let offset = seg.base + written
+            let path = seg.path.clone()
+            return "epubcfi(/6/$spine_step!$path:$offset)"
+        }
+        shown += gives
+        written += if d.c > 65535 { 2 } else { 1 }
+        pos += d.len
+    }
+    let offset = seg.base + written
+    let path = seg.path.clone()
+    "epubcfi(/6/$spine_step!$path:$offset)"
+}
+
+// The place of one end of a passage. An end that falls on the space
+// a block boundary added belongs to the text before it; a beginning
+// there belongs to the text after it.
+pub fn cfi_point_at(
+    chapter: u64, text: ChapterText, at: u64, is_end: bool,
+) -> str {
+    let spine_step = (chapter + 1) * 2
+    if text.segs.len() == 0 {
+        return "epubcfi(/6/$spine_step!/4)"
+    }
+    for i in 0..text.segs.len() {
+        let seg = text.segs[i]
+        if at < seg.at {
+            if is_end && i > 0 {
+                let prev = text.segs[i - 1]
+                return seg_point(chapter, prev, prev.at + prev.len)
+            }
+            return seg_point(chapter, seg, seg.at)
+        }
+        if at < seg.at + seg.len {
+            return seg_point(chapter, seg, at)
+        }
+        if at == seg.at + seg.len && is_end {
+            return seg_point(chapter, seg, at)
+        }
+    }
+    let last = text.segs[text.segs.len() - 1]
+    seg_point(chapter, last, last.at + last.len)
+}

@@ -1,0 +1,66 @@
+namespace epub.fonts
+
+priv fn scrambled_font_book(
+    algorithm: str, scheme: str, ident: str, font: Vec<u8>,
+) -> epub.book.Book {
+    let archive = zip.Archive.new()
+    let _ = epub.testsupport.add_entry(mut archive, "mimetype",
+        "application/epub+zip", .Stored)
+    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "META-INF/encryption.xml",
+        "<encryption xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\"><enc:EncryptedData><enc:EncryptionMethod Algorithm=\"$algorithm\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/font.ttf\"/></enc:CipherData></enc:EncryptedData></encryption>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package unique-identifier=\"id\"><metadata><dc:identifier id=\"id\">$ident</dc:identifier><dc:title>Font Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"f\" href=\"font.ttf\" media-type=\"application/font-sfnt\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><body><p>Set in a scrambled font.</p></body></html>",
+        .Deflated)
+    let scrambled = unscramble(font, scheme, ident)
+    let _ = (try archive.put("EPUB/font.ttf",
+        scrambled.view_of(), .Deflated)).is_ok()
+    epub.book.open(archive.to_bytes())
+}
+
+test "scrambled embedded fonts open, real locks stay locked" {
+    // Known keys, worked out outside this code: the IDPF key is
+    // the SHA-1 of the identifier, the Adobe key is the UUID
+    // itself, and a non-UUID identifier falls back to its MD5.
+    let zeros: Vec<u8> = []
+    for i in 0..2100 {
+        zeros.push(0)
+    }
+    let ident = "urn:uuid:12345678-1234-1234-1234-123456789abc"
+    let idpf = unscramble(zeros, "idpf", ident)
+    assert idpf[0] == 193 && idpf[1] == 45 && idpf[19] == 195
+    assert idpf[20] == 193 && idpf[1039] == 195
+    assert idpf[1040] == 0
+    let adobe = unscramble(zeros, "adobe", ident)
+    assert adobe[0] == 18 && adobe[1] == 52 && adobe[15] == 188
+    assert adobe[16] == 18 && adobe[1023] == 188
+    assert adobe[1024] == 0
+    let fallback = unscramble(zeros, "adobe", "book-42")
+    assert fallback[0] == 227 && fallback[15] == 137
+
+    // A whole book whose font is scrambled: the font bytes that
+    // come out are the font that went in.
+    let font: Vec<u8> = []
+    for i in 0..2100 {
+        font.push((i % 251).to_u8())
+    }
+    let want = std.enc.base64_str(font.view_of(), .Standard)
+    for pair in [
+        ("http://www.idpf.org/2008/embedding", "idpf"),
+        ("http://ns.adobe.com/pdf/enc#RC", "adobe"),
+    ] {
+        let book = scrambled_font_book(pair.0, pair.1, ident, font)
+        assert book.ok
+        assert book.resources.len() == 1
+        assert book.resources[0].data == want
+    }
+    // An unknown algorithm is a lock, not a scramble.
+    let locked = scrambled_font_book("http://example.com/drm", "idpf", ident, font)
+    assert !locked.ok && locked.error == "locked"
+}

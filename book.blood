@@ -1,0 +1,862 @@
+namespace epub.book
+
+// Opening a book: container, package document, metadata,
+// manifest, spine, contents, landmarks, printed pages, display
+// options, and whether the book is locked. Resources (images,
+// styles, fonts) come back as base64, scrambled fonts unscrambled.
+
+@derive(std.Json)
+pub struct TocItem {
+    pub label: str,
+    pub href: str,
+    pub depth: u64,
+}
+
+@derive(std.Json)
+pub struct Chapter {
+    pub href: str,
+    pub title: str,
+    pub html: str,
+    pub linear: bool,
+    pub words: u64,
+    pub cfi: str,
+}
+
+@derive(std.Json)
+pub struct Resource {
+    pub path: str,
+    pub media_type: str,
+    pub data: str,
+}
+
+// A shortcut the book itself names: where reading starts, the cover,
+// the index. `kind` is the book's own word for it (bodymatter, cover,
+// toc, index, ...); `label` is what the book calls it, when it does.
+@derive(std.Json)
+pub struct Landmark {
+    pub kind: str,
+    pub label: str,
+    pub href: str,
+}
+
+// One printed page: the number as printed, and where it starts.
+@derive(std.Json)
+pub struct PageMark {
+    pub label: str,
+    pub href: str,
+}
+
+@derive(std.Json)
+pub struct Book {
+    pub ok: bool,
+    pub error: str,
+    pub title: str,
+    pub author: str,
+    pub language: str,
+    pub description: str,
+    pub publisher: str,
+    pub identifier: str,
+    pub isbn: str,
+    pub rights: str,
+    pub published: str,
+    pub modified: str,
+    pub layout: str,
+    pub direction: str,
+    pub viewport: str,
+    pub orientation: str,
+    pub flow: str,
+    pub spread: str,
+    pub cover: str,
+    pub toc: Vec<TocItem>,
+    pub landmarks: Vec<Landmark>,
+    pub page_list: Vec<PageMark>,
+    pub chapters: Vec<Chapter>,
+    pub resources: Vec<Resource>,
+    pub total_words: u64,
+}
+
+priv struct Item {
+    id: str,
+    href: str,
+    media_type: str,
+    properties: str,
+}
+
+priv fn empty_book(error: str) -> Book {
+    Book {
+        ok: false,
+        error: error.clone(),
+        title: "",
+        author: "",
+        language: "",
+        description: "",
+        publisher: "",
+        identifier: "",
+        isbn: "",
+        rights: "",
+        published: "",
+        modified: "",
+        layout: "reflow",
+        direction: "ltr",
+        viewport: "",
+        orientation: "",
+        flow: "",
+        spread: "",
+        cover: "",
+        toc: [],
+        landmarks: [],
+        page_list: [],
+        chapters: [],
+        resources: [],
+        total_words: 0,
+    }
+}
+
+// The ISBN hiding in an identifier, when there is one: named by its
+// scheme, written as urn:isbn:..., or simply shaped like one.
+priv fn isbn_of(value: str, scheme: str) -> str {
+    let v = value.trim()
+    let lv = epub.internal.lower_ascii(v)
+    if lv.starts_with("urn:isbn:") {
+        return v[9..v.len()].trim().clone()
+    }
+    if epub.internal.lower_ascii(scheme).contains("isbn") {
+        let rest = v.clone()
+        if lv.starts_with("isbn") {
+            rest = v[4..v.len()].trim().clone()
+            if rest.starts_with(":") || rest.starts_with("-") {
+                rest = rest[1..rest.len()].trim().clone()
+            }
+        }
+        return rest.clone()
+    }
+    let digits = ""
+    let shape_ok = true
+    let at: u64 = 0
+    loop {
+        if at >= v.len() {
+            break
+        }
+        let c = v.byte(at)
+        if c >= 48 && c <= 57 {
+            digits.push(v[at..at + 1])
+        } else if c == 88 || c == 120 {
+            digits.push("X")
+        } else if c != 45 && c != 32 {
+            shape_ok = false
+        }
+        at += 1
+    }
+    if shape_ok && digits.len() == 13
+        && (digits.starts_with("978") || digits.starts_with("979")) {
+        return v.clone()
+    }
+    if shape_ok && digits.len() == 10 && !digits[0..9].contains("X") {
+        return v.clone()
+    }
+    ""
+}
+
+priv fn entry_bytes(archive: zip.Archive, path: str) -> Vec<u8> {
+    (try archive.bytes(path, zip.Options.default())).ok() ?? []
+}
+
+priv fn entry_text(archive: zip.Archive, path: str) -> str {
+    let data = entry_bytes(archive, path)
+    if data.len() == 0 {
+        return ""
+    }
+    std.text.from_utf8_slice(data) ?? ""
+}
+
+// One nav page can carry three lists: the contents, the landmarks
+// (shortcuts the book names), and the printed page numbers. Each
+// list is read on its own; a nav with no name is the contents, the
+// way older books wrote it.
+priv fn parse_nav(
+    events: Vec<epub.internal.Ev>, nav_dir: str,
+) -> (Vec<TocItem>, Vec<Landmark>, Vec<PageMark>) {
+    let toc: Vec<TocItem> = []
+    let landmarks: Vec<Landmark> = []
+    let pages: Vec<PageMark> = []
+    let section = ""
+    let section_depth: u64 = 0
+    let seen_toc = false
+    let seen_landmarks = false
+    let seen_pages = false
+    let depth: u64 = 0
+    let cur_href = ""
+    let cur_label = ""
+    let cur_kind = ""
+    let cur_title = ""
+    let in_link = false
+    for ev in events {
+        if ev.kind == 0 && ev.name == "nav" {
+            if section.is_empty() {
+                let t = epub.internal.attr_of(ev, "type")
+                let kind = if epub.internal.has_prop(t, "landmarks") {
+                    "landmarks"
+                } else if epub.internal.has_prop(t, "page-list") {
+                    "page-list"
+                } else if epub.internal.has_prop(t, "toc") || t.is_empty() {
+                    "toc"
+                } else {
+                    "other"
+                }
+                // The first list of each kind wins; later ones are
+                // usually a repeat for another reading system.
+                if kind == "toc" && !seen_toc {
+                    seen_toc = true
+                    section = kind
+                } else if kind == "landmarks" && !seen_landmarks {
+                    seen_landmarks = true
+                    section = kind
+                } else if kind == "page-list" && !seen_pages {
+                    seen_pages = true
+                    section = kind
+                } else {
+                    section = "other"
+                }
+                section_depth = 1
+                depth = 0
+                in_link = false
+            } else {
+                section_depth += 1
+            }
+            continue
+        }
+        if ev.kind == 1 && ev.name == "nav" && !section.is_empty() {
+            if section_depth > 0 {
+                section_depth -= 1
+            }
+            if section_depth == 0 {
+                section = ""
+                in_link = false
+            }
+            continue
+        }
+        if section.is_empty() || section == "other" {
+            continue
+        }
+        if ev.kind == 0 && ev.name == "ol" {
+            depth += 1
+        }
+        if ev.kind == 1 && ev.name == "ol" && depth > 0 {
+            depth -= 1
+        }
+        if ev.kind == 0 && ev.name == "a" {
+            cur_href = epub.internal.attr_of(ev, "href")
+            cur_kind = epub.internal.first_token(epub.internal.attr_of(ev, "type"))
+            cur_title = epub.internal.attr_of(ev, "title")
+            cur_label = ""
+            in_link = true
+        }
+        if ev.kind == 3 && in_link {
+            cur_label.push(ev.text)
+        }
+        if ev.kind == 1 && ev.name == "a" && in_link {
+            in_link = false
+            if cur_href.is_empty() || cur_href.contains("://") {
+                continue
+            }
+            let label = epub.internal.clean_text(cur_label)
+            let split = epub.internal.split_fragment(cur_href)
+            let resolved = epub.internal.resolve(nav_dir, split.0)
+            let href = "$resolved${split.1}"
+            if section == "toc" {
+                if !label.is_empty() {
+                    toc.push(TocItem {
+                        label,
+                        href,
+                        depth: if depth == 0 { 0 } else { depth - 1 },
+                    })
+                }
+            } else if section == "landmarks" {
+                if landmarks.len() < 200 {
+                    landmarks.push(Landmark {
+                        kind: cur_kind.clone(),
+                        label: if label.is_empty() { cur_title.trim().clone() } else { label },
+                        href,
+                    })
+                }
+            } else if section == "page-list" {
+                let page_label = if label.is_empty() {
+                    cur_title.trim().clone()
+                } else {
+                    label
+                }
+                if !page_label.is_empty() && pages.len() < 20000 {
+                    pages.push(PageMark { label: page_label, href })
+                }
+            }
+        }
+    }
+    (toc, landmarks, pages)
+}
+
+priv fn parse_toc_nav(events: Vec<epub.internal.Ev>, nav_dir: str) -> Vec<TocItem> {
+    parse_nav(events, nav_dir).0
+}
+
+priv fn parse_toc_ncx(events: Vec<epub.internal.Ev>, ncx_dir: str) -> Vec<TocItem> {
+    let items: Vec<TocItem> = []
+    let depth: u64 = 0
+    let cur_label = ""
+    let cur_src = ""
+    let in_label = false
+    let in_pages = false
+    for ev in events {
+        // Printed pages live beside the contents in an NCX; their
+        // labels are not chapters.
+        if ev.kind == 0 && ev.name == "pageList" {
+            in_pages = true
+        }
+        if ev.kind == 1 && ev.name == "pageList" {
+            in_pages = false
+        }
+        if in_pages {
+            continue
+        }
+        if ev.kind == 0 && ev.name == "navPoint" {
+            depth += 1
+            cur_label = ""
+            cur_src = ""
+        }
+        if ev.kind == 0 && ev.name == "text" {
+            in_label = true
+        }
+        if ev.kind == 3 && in_label {
+            cur_label.push(ev.text)
+        }
+        if ev.kind == 1 && ev.name == "text" {
+            in_label = false
+        }
+        if (ev.kind == 2 || ev.kind == 0) && ev.name == "content" {
+            cur_src = epub.internal.attr_of(ev, "src")
+        }
+        if ev.kind == 1 && ev.name == "navPoint" {
+            let label = cur_label.trim().clone().replace("\n", " ")
+            if !label.is_empty() && !cur_src.is_empty() {
+                let split = epub.internal.split_fragment(cur_src)
+                let resolved = epub.internal.resolve(ncx_dir, split.0)
+                items.push(TocItem {
+                    label,
+                    href: "$resolved${split.1}",
+                    depth: if depth == 0 { 0 } else { depth - 1 },
+                })
+            }
+            if depth > 0 {
+                depth -= 1
+            }
+        }
+    }
+    items
+}
+
+// Printed pages from an older contents file: each pageTarget names
+// the printed number and where that page starts.
+priv fn parse_page_list_ncx(events: Vec<epub.internal.Ev>, ncx_dir: str) -> Vec<PageMark> {
+    let pages: Vec<PageMark> = []
+    let in_list = false
+    let in_target = false
+    let in_label = false
+    let cur_label = ""
+    let cur_src = ""
+    for ev in events {
+        if ev.kind == 0 && ev.name == "pageList" {
+            in_list = true
+        }
+        if ev.kind == 1 && ev.name == "pageList" {
+            in_list = false
+        }
+        if !in_list {
+            continue
+        }
+        if ev.kind == 0 && ev.name == "pageTarget" {
+            in_target = true
+            cur_label = ""
+            cur_src = ""
+        }
+        if in_target && ev.kind == 0 && ev.name == "text" {
+            in_label = true
+        }
+        if ev.kind == 3 && in_label {
+            cur_label.push(ev.text)
+        }
+        if ev.kind == 1 && ev.name == "text" {
+            in_label = false
+        }
+        if in_target && (ev.kind == 2 || ev.kind == 0)
+            && ev.name == "content" {
+            cur_src = epub.internal.attr_of(ev, "src")
+        }
+        if ev.kind == 1 && ev.name == "pageTarget" && in_target {
+            in_target = false
+            let label = epub.internal.clean_text(cur_label)
+            if !label.is_empty() && !cur_src.is_empty()
+                && !cur_src.contains("://") && pages.len() < 20000 {
+                let split = epub.internal.split_fragment(cur_src)
+                let resolved = epub.internal.resolve(ncx_dir, split.0)
+                pages.push(PageMark { label, href: "$resolved${split.1}" })
+            }
+        }
+    }
+    pages
+}
+
+// Some fixed-layout books say so only in Apple's display-options
+// file, never in the package itself.
+priv fn display_options_fixed(source: str) -> bool {
+    let cur_name = ""
+    let cur_text = ""
+    for ev in epub.internal.parse_xml(source) {
+        if ev.kind == 0 && ev.name == "option" {
+            cur_name = epub.internal.lower_ascii(epub.internal.attr_of(ev, "name").trim())
+            cur_text = ""
+        }
+        if ev.kind == 3 && cur_name == "fixed-layout" {
+            cur_text.push(ev.text)
+        }
+        if ev.kind == 1 && ev.name == "option" {
+            if cur_name == "fixed-layout"
+                && epub.internal.lower_ascii(cur_text.trim()) == "true" {
+                return true
+            }
+            cur_name = ""
+            cur_text = ""
+        }
+    }
+    false
+}
+
+/// How to open a book. `resources: false` skips reading
+/// images, styles, and fonts; metadata and chapters
+/// are read either way.
+@derive(Copy)
+pub struct Options {
+    pub resources: bool,
+}
+
+/// Open one EPUB from its bytes: metadata, contents,
+/// landmarks, printed pages, chapters, and resources.
+pub fn open(data: [u8]) -> Book {
+    open_with(data, Options { resources: true })
+}
+
+/// Open one EPUB from its bytes, choosing whether resources
+/// (images, styles, fonts, as base64) are read too. Search
+/// and locations open without them; the chapters are the same.
+pub fn open_with(data: [u8], options: Options) -> Book {
+    let archive = (try zip.Archive.from_bytes(data)).ok()
+        ?? return empty_book("not_a_book")
+    // Font scrambles can be undone; anything else in here is a lock.
+    let scrambled: Vec<epub.fonts.Scrambled> = []
+    let encryption = entry_text(archive, "META-INF/encryption.xml")
+    if !encryption.is_empty() {
+        let parsed = epub.fonts.parse_scrambled(encryption)
+        if !parsed.1 {
+            return empty_book("locked")
+        }
+        scrambled = parsed.0
+    }
+    let container = entry_text(archive, "META-INF/container.xml")
+    if container.is_empty() {
+        return empty_book("not_a_book")
+    }
+    let opf_path = ""
+    for ev in epub.internal.parse_xml(container) {
+        if ev.name == "rootfile" {
+            opf_path = epub.internal.attr_of(ev, "full-path")
+            if !opf_path.is_empty() {
+                break
+            }
+        }
+    }
+    if opf_path.is_empty() {
+        return empty_book("not_a_book")
+    }
+    let opf = entry_text(archive, opf_path)
+    if opf.is_empty() {
+        return empty_book("not_a_book")
+    }
+    let base = epub.internal.dir_of(opf_path)
+    let title = ""
+    let creators: Vec<str> = []
+    let language = ""
+    let description = ""
+    let publishers: Vec<str> = []
+    // (value, scheme, id) for every identifier the book claims.
+    let identifiers: Vec<(str, str, str)> = []
+    let rights_parts: Vec<str> = []
+    let published = ""
+    let modified = ""
+    let layout = "reflow"
+    let direction = "ltr"
+    let viewport = ""
+    let orientation = ""
+    let flow = ""
+    let spread = ""
+    let unique_id = ""
+    let cover_id = ""
+    let guide: Vec<Landmark> = []
+    let items: Vec<Item> = []
+    let spine: Vec<(str, bool)> = []
+    let ncx_id = ""
+    let cur_text = ""
+    let cur_tag = ""
+    let cur_meta_prop = ""
+    let cur_meta_refines = ""
+    // A metadata field being read, nested tags and all, so a
+    // description with markup inside still arrives whole.
+    let field = ""
+    let field_text = ""
+    let field_depth: u64 = 0
+    let field_id = ""
+    let field_scheme = ""
+    let field_event = ""
+    for ev in epub.internal.parse_xml(opf) {
+        if ev.kind == 0 || ev.kind == 2 {
+            cur_tag = ev.name.clone()
+            cur_text = ""
+            if !field.is_empty() && ev.kind == 0 {
+                field_depth += 1
+            } else if ev.kind == 0 && (ev.name == "title"
+                || ev.name == "creator" || ev.name == "language"
+                || ev.name == "description" || ev.name == "publisher"
+                || ev.name == "identifier" || ev.name == "rights"
+                || ev.name == "date") {
+                field = ev.name.clone()
+                field_text = ""
+                field_depth = 1
+                field_id = epub.internal.attr_of(ev, "id")
+                field_scheme = epub.internal.attr_of(ev, "scheme")
+                field_event = epub.internal.attr_of(ev, "event")
+            }
+            if ev.name == "package" {
+                unique_id = epub.internal.attr_of(ev, "unique-identifier")
+            }
+            if ev.name == "item" {
+                items.push(Item {
+                    id: epub.internal.attr_of(ev, "id"),
+                    href: epub.internal.resolve(base, epub.internal.attr_of(ev, "href")),
+                    media_type: epub.internal.attr_of(ev, "media-type"),
+                    properties: epub.internal.attr_of(ev, "properties"),
+                })
+            }
+            if ev.name == "spine" {
+                ncx_id = epub.internal.attr_of(ev, "toc")
+                let dir = epub.internal.attr_of(ev, "page-progression-direction")
+                if dir == "rtl" {
+                    direction = "rtl"
+                }
+            }
+            if ev.name == "itemref" {
+                spine.push((epub.internal.attr_of(ev, "idref"), epub.internal.attr_of(ev, "linear") != "no"))
+            }
+            if ev.name == "reference" {
+                // The older guide: the same shortcuts landmarks name.
+                let href = epub.internal.attr_of(ev, "href")
+                if !href.is_empty() && !href.contains("://")
+                    && guide.len() < 200 {
+                    let split = epub.internal.split_fragment(href)
+                    let resolved = epub.internal.resolve(base, split.0)
+                    guide.push(Landmark {
+                        kind: epub.internal.first_token(epub.internal.attr_of(ev, "type")),
+                        label: epub.internal.clean_text(epub.internal.attr_of(ev, "title")),
+                        href: "$resolved${split.1}",
+                    })
+                }
+            }
+            if ev.name == "meta" {
+                cur_meta_prop = epub.internal.attr_of(ev, "property")
+                cur_meta_refines = epub.internal.attr_of(ev, "refines")
+                if epub.internal.attr_of(ev, "name") == "cover" {
+                    cover_id = epub.internal.attr_of(ev, "content")
+                }
+                if ev.kind == 2 && cur_meta_refines.is_empty() {
+                    // Older books write these as name/content pairs.
+                    let meta_name = epub.internal.attr_of(ev, "name")
+                    let meta_value = epub.internal.attr_of(ev, "content").trim()
+                    if meta_name == "dcterms:modified" && modified.is_empty() {
+                        modified = meta_value.clone()
+                    }
+                    if meta_name == "rendition:layout"
+                        && meta_value == "pre-paginated" {
+                        layout = "fixed"
+                    }
+                    if meta_name == "rendition:viewport" && viewport.is_empty() {
+                        viewport = meta_value.clone()
+                    }
+                    if meta_name == "rendition:orientation"
+                        && orientation.is_empty() {
+                        orientation = meta_value.clone()
+                    }
+                    if meta_name == "rendition:flow" && flow.is_empty() {
+                        flow = meta_value.clone()
+                    }
+                    if meta_name == "rendition:spread" && spread.is_empty() {
+                        spread = meta_value.clone()
+                    }
+                }
+            }
+        }
+        if ev.kind == 3 {
+            cur_text.push(ev.text)
+            if !field.is_empty() {
+                field_text.push(ev.text)
+            }
+        }
+        if ev.kind == 1 {
+            if !field.is_empty() {
+                if field_depth > 0 {
+                    field_depth -= 1
+                }
+                if field_depth == 0 {
+                    let text = epub.internal.clean_text(field_text)
+                    if field == "title" && title.is_empty() && !text.is_empty() {
+                        title = text.clone()
+                    }
+                    if field == "creator" && !text.is_empty() {
+                        creators.push(text.clone())
+                    }
+                    if field == "language" && language.is_empty()
+                        && !text.is_empty() {
+                        language = text.clone()
+                    }
+                    if field == "description" && description.is_empty()
+                        && !text.is_empty() {
+                        description = text.clone()
+                    }
+                    if field == "publisher" && !text.is_empty() {
+                        publishers.push(text.clone())
+                    }
+                    if field == "identifier" && !text.is_empty() {
+                        identifiers.push((
+                            text.clone(),
+                            field_scheme.clone(),
+                            field_id.clone(),
+                        ))
+                    }
+                    if field == "rights" && !text.is_empty() {
+                        rights_parts.push(text.clone())
+                    }
+                    if field == "date" && !text.is_empty()
+                        && (published.is_empty()
+                            || field_event == "publication") {
+                        published = text.clone()
+                    }
+                    field = ""
+                    field_text = ""
+                }
+            }
+            let text = cur_text.trim()
+            if cur_tag == "meta" && cur_meta_refines.is_empty() {
+                if cur_meta_prop == "rendition:layout"
+                    && text == "pre-paginated" {
+                    layout = "fixed"
+                }
+                if cur_meta_prop == "rendition:viewport"
+                    && viewport.is_empty() && !text.is_empty() {
+                    viewport = text.clone()
+                }
+                if cur_meta_prop == "rendition:orientation"
+                    && orientation.is_empty() && !text.is_empty() {
+                    orientation = text.clone()
+                }
+                if cur_meta_prop == "rendition:flow"
+                    && flow.is_empty() && !text.is_empty() {
+                    flow = text.clone()
+                }
+                if cur_meta_prop == "rendition:spread"
+                    && spread.is_empty() && !text.is_empty() {
+                    spread = text.clone()
+                }
+                if cur_meta_prop == "dcterms:modified"
+                    && modified.is_empty() && !text.is_empty() {
+                    modified = text.clone()
+                }
+                if cur_meta_prop == "dcterms:date"
+                    && published.is_empty() && !text.is_empty() {
+                    published = text.clone()
+                }
+            }
+            cur_tag = ""
+            cur_text = ""
+            cur_meta_prop = ""
+            cur_meta_refines = ""
+        }
+    }
+    // Apple's word on fixed layout completes the package's own.
+    if layout != "fixed" {
+        let display_options = entry_text(
+            archive, "META-INF/com.apple.ibooks.display-options.xml")
+        if !display_options.is_empty() && display_options_fixed(display_options) {
+            layout = "fixed"
+        }
+    }
+    let identifier = ""
+    let isbn = ""
+    for entry in identifiers {
+        if identifier.is_empty()
+            && (unique_id.is_empty() || entry.2 == unique_id) {
+            identifier = entry.0.clone()
+        }
+        if isbn.is_empty() {
+            isbn = isbn_of(entry.0, entry.1)
+        }
+    }
+    if identifier.is_empty() && identifiers.len() > 0 {
+        identifier = identifiers[0].0.clone()
+    }
+    if items.len() == 0 || spine.len() == 0 {
+        return empty_book("not_a_book")
+    }
+    // A scramble naming anything but a font in the manifest is a
+    // lock wearing a font scramble's clothes.
+    for entry in scrambled {
+        let is_font = false
+        for item in items {
+            if item.href == entry.path && epub.fonts.is_font_type(item.media_type) {
+                is_font = true
+            }
+        }
+        if !is_font {
+            return empty_book("locked")
+        }
+    }
+    let by_id = Map.new<str, u64>()
+    for i in 0..items.len() {
+        by_id.insert(items[i].id.clone(), i)
+    }
+    let cover = ""
+    let nav_item: Option<u64> = .None
+    let resources: Vec<Resource> = []
+    for i in 0..items.len() {
+        let item = items[i]
+        if epub.internal.has_prop(item.properties, "cover-image")
+            || (!cover_id.is_empty() && item.id == cover_id) {
+            cover = item.href.clone()
+        }
+        if epub.internal.has_prop(item.properties, "nav") {
+            nav_item = .Some(i)
+        }
+        let mt = item.media_type
+        let wanted = mt.starts_with("image/") || mt.starts_with("audio/")
+            || mt.starts_with("video/") || mt == "text/css"
+            || mt.contains("font") || mt == "application/font-woff"
+            || mt == "application/vnd.ms-opentype"
+        if wanted && options.resources {
+            let bytes = entry_bytes(archive, item.href)
+            for entry in scrambled {
+                if entry.path == item.href {
+                    bytes = epub.fonts.unscramble(bytes, entry.scheme, identifier)
+                }
+            }
+            if bytes.len() > 0 && bytes.len() <= 33554432 {
+                resources.push(Resource {
+                    path: item.href.clone(),
+                    media_type: mt.clone(),
+                    data: std.enc.base64_str(bytes.view_of(), .Standard),
+                })
+            }
+        }
+    }
+    let toc: Vec<TocItem> = []
+    let landmarks: Vec<Landmark> = []
+    let page_list: Vec<PageMark> = []
+    if nav_item is .Some(ni) {
+        let nav_text = entry_text(archive, items[ni].href)
+        let lists = parse_nav(epub.internal.parse_xml(nav_text), epub.internal.dir_of(items[ni].href))
+        toc = lists.0
+        landmarks = lists.1
+        page_list = lists.2
+    }
+    if (toc.len() == 0 || page_list.len() == 0) && !ncx_id.is_empty() {
+        let idx = by_id.lookup(ncx_id)
+        if idx is .Some(ni) {
+            let ncx_text = entry_text(archive, items[ni].href)
+            let ncx_events = epub.internal.parse_xml(ncx_text)
+            if toc.len() == 0 {
+                toc = parse_toc_ncx(ncx_events, epub.internal.dir_of(items[ni].href))
+            }
+            if page_list.len() == 0 {
+                page_list = parse_page_list_ncx(
+                    ncx_events, epub.internal.dir_of(items[ni].href))
+            }
+        }
+    }
+    // Guide shortcuts join the landmarks, without saying the same
+    // place twice when a book carries both.
+    for mark in guide {
+        let known = false
+        for have in landmarks {
+            if have.href == mark.href && have.kind == mark.kind {
+                known = true
+            }
+        }
+        if !known && landmarks.len() < 200 {
+            landmarks.push(mark.clone())
+        }
+    }
+    let chapters: Vec<Chapter> = []
+    let total_words: u64 = 0
+    for ref in spine {
+        let idx = by_id.lookup(ref.0)
+        if idx is .None {
+            continue
+        }
+        let item = items[idx ?? 0]
+        let html = entry_text(archive, item.href)
+        if html.is_empty() {
+            continue
+        }
+        let chap_title = ""
+        for t in toc {
+            if epub.internal.split_fragment(t.href).0 == item.href {
+                chap_title = t.label.clone()
+                break
+            }
+        }
+        let words = epub.internal.count_words(epub.internal.chapter_display(html))
+        total_words += words
+        let spine_step = (chapters.len() + 1) * 2
+        chapters.push(Chapter {
+            href: item.href.clone(),
+            title: chap_title,
+            html,
+            linear: ref.1,
+            words,
+            cfi: "epubcfi(/6/$spine_step!/4)",
+        })
+    }
+    if chapters.len() == 0 {
+        return empty_book("not_a_book")
+    }
+    Book {
+        ok: true,
+        error: "",
+        title: if title.is_empty() { "Untitled book" } else { title },
+        author: std.text.join(creators, ", "),
+        language,
+        description,
+        publisher: std.text.join(publishers, ", "),
+        identifier,
+        isbn,
+        rights: std.text.join(rights_parts, "\n"),
+        published,
+        modified,
+        layout,
+        direction,
+        viewport,
+        orientation,
+        flow,
+        spread,
+        cover,
+        toc,
+        landmarks,
+        page_list,
+        chapters,
+        resources,
+        total_words,
+    }
+}

@@ -1,0 +1,397 @@
+namespace epub.search
+
+// Finding words in a book, and deciding which occurrence a
+// saved passage is. Capitals and accents do not matter; every
+// answer names its place as a CFI point and range.
+
+@derive(std.Json)
+pub struct Hit {
+    pub chapter: u64,
+    pub chapter_title: str,
+    pub occurrence: u64,
+    pub before: str,
+    pub r#match: str,
+    pub after: str,
+    pub para: u64,
+    pub cfi: str,
+    pub cfi_range: str,
+}
+
+@derive(std.Json)
+pub struct Reply {
+    pub ok: bool,
+    pub error: str,
+    pub total: u64,
+    pub results: Vec<Hit>,
+}
+
+@derive(std.Json)
+pub struct Anchor {
+    pub found: bool,
+    pub occurrence: u64,
+    pub occurrences: u64,
+    pub para: u64,
+    pub cfi: str,
+    pub cfi_range: str,
+    pub before: str,
+    pub after: str,
+}
+
+@derive(std.Json)
+pub struct AnchorsReply {
+    pub ok: bool,
+    pub error: str,
+    pub anchors: Vec<Anchor>,
+}
+
+priv fn fold_piece(cp: u32) -> str {
+    if cp >= 768 && cp <= 879 {
+        return ""
+    }
+    if cp == 223 {
+        return "ss"
+    }
+    if cp == 230 || cp == 198 {
+        return "ae"
+    }
+    if cp == 339 || cp == 338 {
+        return "oe"
+    }
+    if cp == 248 || cp == 216 {
+        return "o"
+    }
+    if cp == 273 || cp == 272 || cp == 240 || cp == 208 {
+        return "d"
+    }
+    if cp == 322 || cp == 321 {
+        return "l"
+    }
+    if cp == 254 || cp == 222 {
+        return "th"
+    }
+    if cp == 331 || cp == 330 {
+        return "n"
+    }
+    if cp == 295 || cp == 294 {
+        return "h"
+    }
+    if cp == 359 || cp == 358 {
+        return "t"
+    }
+    if cp == 8217 || cp == 8216 {
+        return "'"
+    }
+    if cp == 8220 || cp == 8221 {
+        return "\""
+    }
+    if cp == 8211 || cp == 8212 || cp == 8722 {
+        return "-"
+    }
+    if cp >= 65 && cp <= 90 {
+        return std.text.from_scalar(cp + 32)
+    }
+    if (cp >= 192 && cp <= 197) || (cp >= 224 && cp <= 229)
+        || (cp >= 256 && cp <= 261) {
+        return "a"
+    }
+    if cp == 199 || cp == 231 || (cp >= 262 && cp <= 269) {
+        return "c"
+    }
+    if cp == 270 || cp == 271 {
+        return "d"
+    }
+    if (cp >= 200 && cp <= 203) || (cp >= 232 && cp <= 235)
+        || (cp >= 274 && cp <= 283) {
+        return "e"
+    }
+    if cp == 402 {
+        return "f"
+    }
+    if cp >= 284 && cp <= 291 {
+        return "g"
+    }
+    if cp == 292 || cp == 293 {
+        return "h"
+    }
+    if (cp >= 204 && cp <= 207) || (cp >= 236 && cp <= 239)
+        || (cp >= 296 && cp <= 305) {
+        return "i"
+    }
+    if cp == 308 || cp == 309 {
+        return "j"
+    }
+    if cp == 310 || cp == 311 {
+        return "k"
+    }
+    if cp >= 313 && cp <= 319 {
+        return "l"
+    }
+    if cp == 209 || cp == 241 || (cp >= 323 && cp <= 328) {
+        return "n"
+    }
+    if (cp >= 210 && cp <= 214) || (cp >= 242 && cp <= 246)
+        || (cp >= 332 && cp <= 337) {
+        return "o"
+    }
+    if cp >= 340 && cp <= 345 {
+        return "r"
+    }
+    if (cp >= 346 && cp <= 353) || cp == 536 || cp == 537 {
+        return "s"
+    }
+    if (cp >= 354 && cp <= 357) || cp == 538 || cp == 539 {
+        return "t"
+    }
+    if (cp >= 217 && cp <= 220) || (cp >= 249 && cp <= 252)
+        || (cp >= 360 && cp <= 371) {
+        return "u"
+    }
+    if cp == 372 || cp == 373 {
+        return "w"
+    }
+    if cp == 221 || cp == 253 || cp == 255 || cp == 374 || cp == 375 {
+        return "y"
+    }
+    if cp >= 377 && cp <= 382 {
+        return "z"
+    }
+    if cp >= 192 && cp <= 222 && cp != 215 {
+        return std.text.from_scalar(cp + 32)
+    }
+    std.text.from_scalar(cp)
+}
+
+priv struct Folded {
+    text: str,
+    map: Vec<u64>,
+}
+
+priv fn fold_text(display: str) -> Folded {
+    let folded = ""
+    let map: Vec<u64> = []
+    let at: u64 = 0
+    loop {
+        if at >= display.len() {
+            break
+        }
+        let d = std.text.decode_char(display, at)
+        let piece = fold_piece(d.c)
+        if piece.is_empty() && !epub.internal.is_space_cp(d.c) {
+            folded.push(display[at..at + d.len])
+            map.push(at)
+        } else {
+            let pat: u64 = 0
+            loop {
+                if pat >= piece.len() {
+                    break
+                }
+                let pd = std.text.decode_char(piece, pat)
+                folded.push(piece[pat..pat + pd.len])
+                map.push(at)
+                pat += pd.len
+            }
+        }
+        at += d.len
+    }
+    map.push(display.len())
+    Folded { text: folded, map }
+}
+
+priv fn fold_query(query: str) -> str {
+    let collapsed = ""
+    epub.internal.push_collapsed(mut collapsed, query)
+    fold_text(collapsed.trim()).text
+}
+
+priv fn occurrences(folded: str, needle: str) -> Vec<u64> {
+    let hits: Vec<u64> = []
+    if needle.is_empty() {
+        return hits
+    }
+    let from: u64 = 0
+    loop {
+        let found = (try folded.find_from(needle, from)).ok()
+        if found is .None {
+            break
+        }
+        let at = found ?? 0
+        hits.push(at)
+        from = at + needle.len()
+    }
+    hits
+}
+
+priv fn context_before(display: str, from: u64) -> str {
+    let start = if from > 180 { from - 180 } else { 0 }
+    let cut = epub.internal.char_slice(display, start, from)
+    // Keep roughly the last 60 characters, like the shell used to.
+    let chars = std.text.char_count(cut)
+    if chars <= 60 {
+        if start > 0 {
+            return "…$cut"
+        }
+        return cut
+    }
+    let skip = chars - 60
+    let at: u64 = 0
+    let seen: u64 = 0
+    loop {
+        if seen >= skip || at >= cut.len() {
+            break
+        }
+        at += std.text.decode_char(cut, at).len
+        seen += 1
+    }
+    let tail = cut[at..cut.len()].clone()
+    "…$tail"
+}
+
+priv fn context_after(display: str, to: u64) -> str {
+    let end = if to + 180 > display.len() { display.len() } else { to + 180 }
+    let cut = epub.internal.char_slice(display, to, end)
+    let chars = std.text.char_count(cut)
+    if chars <= 60 {
+        if end < display.len() {
+            return "$cut…"
+        }
+        return cut
+    }
+    let at: u64 = 0
+    let seen: u64 = 0
+    loop {
+        if seen >= 60 || at >= cut.len() {
+            break
+        }
+        at += std.text.decode_char(cut, at).len
+        seen += 1
+    }
+    let head = cut[0..at].clone()
+    "$head…"
+}
+
+priv fn para_at(paras: Vec<epub.internal.ParaMark>, at: u64) -> u64 {
+    let para: u64 = 0
+    for i in 0..paras.len() {
+        if paras[i].at <= at {
+            para = i + 1
+        }
+    }
+    para
+}
+
+priv fn cfi_range_at(
+    chapter: u64, text: epub.internal.ChapterText, from: u64, to: u64,
+) -> str {
+    let start = epub.cfi.parse(epub.internal.cfi_point_at(chapter, text, from, false))
+    let end = epub.cfi.parse(epub.internal.cfi_point_at(chapter, text, to, true))
+    if !start.ok || !end.ok {
+        return ""
+    }
+    epub.cfi.range_text(start.start, end.start)
+}
+
+/// Find a phrase anywhere in the book. Capitals and
+/// accents do not matter. `limit` caps the answers kept
+/// (0 means 100); `total` counts every occurrence.
+pub fn in_book(data: [u8], query: str, limit: u64) -> Reply {
+    let book = epub.book.open_with(data, epub.book.Options { resources: false })
+    if !book.ok {
+        return Reply { ok: false, error: book.error.clone(), total: 0, results: [] }
+    }
+    let needle = fold_query(query)
+    let cap = if limit == 0 { 100 } else { limit }
+    let results: Vec<Hit> = []
+    let total: u64 = 0
+    if needle.is_empty() {
+        return Reply { ok: true, error: "", total: 0, results }
+    }
+    for c in 0..book.chapters.len() {
+        let chapter = book.chapters[c]
+        let text = epub.internal.chapter_text(chapter.html)
+        let folded = fold_text(text.display)
+        let hits = occurrences(folded.text, needle)
+        total += hits.len()
+        for o in 0..hits.len() {
+            if results.len() >= cap {
+                break
+            }
+            let from = folded.map[hits[o]]
+            let to_at = hits[o] + needle.len()
+            let to = folded.map[if to_at > folded.text.len() { folded.text.len() } else { to_at }]
+            results.push(Hit {
+                chapter: c,
+                chapter_title: if chapter.title.is_empty() {
+                    let n = c + 1
+                    "Part $n"
+                } else {
+                    chapter.title.clone()
+                },
+                occurrence: o,
+                before: context_before(text.display, from),
+                r#match: epub.internal.char_slice(text.display, from, to),
+                after: context_after(text.display, to),
+                para: para_at(text.paras, from),
+                cfi: epub.internal.cfi_point_at(c, text, from, false),
+                cfi_range: cfi_range_at(c, text, from, to),
+            })
+        }
+    }
+    Reply { ok: true, error: "", total, results }
+}
+
+/// Which occurrence each saved passage is, in one chapter:
+/// the one nearest its paragraph hint, named as a CFI point
+/// and range, with the words around it.
+pub fn anchor(
+    data: [u8], chapter_index: u64, quotes: Vec<str>, paras: Vec<u64>,
+) -> AnchorsReply {
+    let book = epub.book.open_with(data, epub.book.Options { resources: false })
+    if !book.ok {
+        return AnchorsReply { ok: false, error: book.error.clone(), anchors: [] }
+    }
+    if chapter_index >= book.chapters.len() {
+        return AnchorsReply { ok: false, error: "no_chapter", anchors: [] }
+    }
+    let text = epub.internal.chapter_text(book.chapters[chapter_index].html)
+    let folded = fold_text(text.display)
+    let anchors: Vec<Anchor> = []
+    for i in 0..quotes.len() {
+        let needle = fold_query(quotes[i])
+        let hits = occurrences(folded.text, needle)
+        if hits.len() == 0 || needle.is_empty() {
+            anchors.push(Anchor {
+                found: false, occurrence: 0, occurrences: 0, para: 0,
+                cfi: "", cfi_range: "", before: "", after: "",
+            })
+            continue
+        }
+        let hint = if i < paras.len() { paras[i] } else { 0 }
+        let chosen: u64 = 0
+        if hint > 0 && hits.len() > 1 {
+            let best_gap: u64 = 1000000
+            for o in 0..hits.len() {
+                let from = folded.map[hits[o]]
+                let para = para_at(text.paras, from)
+                let gap = if para > hint { para - hint } else { hint - para }
+                if gap < best_gap {
+                    best_gap = gap
+                    chosen = o
+                }
+            }
+        }
+        let from = folded.map[hits[chosen]]
+        let to_at = hits[chosen] + needle.len()
+        let to = folded.map[if to_at > folded.text.len() { folded.text.len() } else { to_at }]
+        anchors.push(Anchor {
+            found: true,
+            occurrence: chosen,
+            occurrences: hits.len(),
+            para: para_at(text.paras, from),
+            cfi: epub.internal.cfi_point_at(chapter_index, text, from, false),
+            cfi_range: cfi_range_at(chapter_index, text, from, to),
+            before: context_before(text.display, from),
+            after: context_after(text.display, to),
+        })
+    }
+    AnchorsReply { ok: true, error: "", anchors }
+}

@@ -1,0 +1,87 @@
+namespace epub.locations
+
+test "regular places climb from nought to the whole book" {
+    let bytes = epub.testsupport.long_book_bytes()
+    let reply = list(bytes)
+    assert reply.ok
+    assert reply.step_chars == 1500
+    assert reply.total_chars > 4500 && reply.total_chars < 6500
+    assert reply.locations.len() >= 4
+    let first = reply.locations[0]
+    let last = reply.locations[reply.locations.len() - 1]
+    assert first.chars == 0 && first.percent_bp == 0 && first.chapter == 0
+    assert last.chars == reply.total_chars && last.percent_bp == 10000
+    assert last.chapter == 2
+    for i in 0..reply.locations.len() {
+        let place = reply.locations[i]
+        // Every place name is well formed by the same parser the
+        // "cfi" command answers with.
+        assert epub.cfi.parse(place.cfi).ok
+        assert epub.cfi.reply(place.cfi, "").valid
+        if i > 0 {
+            let prev = reply.locations[i - 1]
+            assert place.chars > prev.chars
+            assert place.percent_bp > prev.percent_bp
+            assert place.chapter >= prev.chapter
+            assert place.chars - prev.chars <= 1500
+            assert epub.cfi.compare(
+                epub.cfi.parse(prev.cfi), epub.cfi.parse(place.cfi)) == -1
+        }
+    }
+    // A short book still gets its two ends and nothing between.
+    let small = list(epub.testsupport.small_book_bytes())
+    assert small.ok && small.locations.len() == 2
+    assert small.locations[0].percent_bp == 0
+    assert small.locations[1].percent_bp == 10000
+    assert small.locations[1].chars == small.total_chars
+}
+
+test "a percent finds its place, and the place its percent" {
+    let bytes = epub.testsupport.long_book_bytes()
+    let start = locate(bytes, 0, "")
+    assert start.ok && start.chapter == 0 && start.percent_bp == 0
+    assert start.chars == 0 && epub.cfi.parse(start.cfi).ok
+    let end = locate(bytes, 10000, "")
+    assert end.ok && end.chapter == 2 && end.percent_bp == 10000
+    assert end.chars == end.total_chars && epub.cfi.parse(end.cfi).ok
+    // Past the end is still the end, never somewhere stranger.
+    let past = locate(bytes, 99999, "")
+    assert past.ok && past.percent_bp == 10000 && past.cfi == end.cfi
+
+    for want in [1000u64, 2500, 5000, 7500, 9000] {
+        let there = locate(bytes, want, "")
+        assert there.ok && epub.cfi.parse(there.cfi).ok
+        let gap = if there.percent_bp > want {
+            there.percent_bp - want
+        } else {
+            want - there.percent_bp
+        }
+        assert gap <= 2
+        // And back: the place names the same percent again, to
+        // within a character or two of collapsing whitespace.
+        let back = locate(bytes, 0, there.cfi)
+        assert back.ok && back.chapter == there.chapter
+        let round = if back.percent_bp > want {
+            back.percent_bp - want
+        } else {
+            want - back.percent_bp
+        }
+        assert round <= 10
+    }
+    // Halfway through three even chapters is the middle chapter.
+    let half = locate(bytes, 5000, "")
+    assert half.chapter == 1
+
+    // A chapter's own place name is where that chapter starts;
+    // a search match's place and a range's start both answer.
+    let chapter = locate(bytes, 0, "epubcfi(/6/4!/4)")
+    assert chapter.ok && chapter.chapter == 1
+    assert chapter.percent_bp > 3000 && chapter.percent_bp < 3700
+    let found = epub.search.in_book(bytes, "mengalir", 5)
+    let hit = locate(bytes, 0, found.results[0].cfi_range)
+    assert hit.ok && hit.chapter == 0 && hit.percent_bp < 100
+    // A name from another book, or no name at all, is refused.
+    assert !locate(bytes, 0, "epubcfi(/6/99!/4)").ok
+    assert !locate(bytes, 0, "not a place").ok
+    assert !locate(bytes, 0, "epubcfi(/6/2!/4/9/1:0)").ok
+}
