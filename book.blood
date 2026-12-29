@@ -27,6 +27,10 @@ pub struct Resource {
     pub path: str,
     pub media_type: str,
     pub data: str,
+    // Size in bytes. In a light open (open_index) `data` is empty
+    // and this is all that is known; fetch the bytes with
+    // resource_at when they are actually needed.
+    pub size: u64,
 }
 
 // A shortcut the book itself names: where reading starts, the cover,
@@ -73,6 +77,23 @@ pub struct Book {
     pub chapters: Vec<Chapter>,
     pub resources: Vec<Resource>,
     pub total_words: u64,
+}
+
+// One chapter fetched on its own (chapter_at).
+@derive(std.Json)
+pub struct ChapterReply {
+    pub ok: bool,
+    pub error: str,
+    pub chapter: Chapter,
+}
+
+// One resource fetched on its own (resource_at), bytes as base64,
+// a scrambled font already unscrambled.
+@derive(std.Json)
+pub struct ResourceReply {
+    pub ok: bool,
+    pub error: str,
+    pub resource: Resource,
 }
 
 priv struct Item {
@@ -157,8 +178,31 @@ priv fn isbn_of(value: str, scheme: str) -> str {
     ""
 }
 
+// Zip limits well past the defaults: a comic can be hundreds of
+// megabytes with single pages past the default entry cap. The
+// caller asked for this one entry, so let it through; memory is
+// the real limit and the shell only asks for what it shows.
+priv fn zip_options() -> zip.Options {
+    zip.Options {
+        max_entries: 65536,
+        max_archive_bytes: 2147483648,
+        max_entry_bytes: 536870912,
+        max_inflated_bytes: 1073741824,
+        max_inflate_bytes: 536870912,
+    }
+}
+
 priv fn entry_bytes(archive: zip.Archive, path: str) -> Vec<u8> {
-    (try archive.bytes(path, zip.Options.default())).ok() ?? []
+    (try archive.bytes(path, zip_options())).ok() ?? []
+}
+
+// Size of one entry without reading it, 0 when it is not there.
+priv fn entry_size(archive: zip.Archive, path: str) -> u64 {
+    let idx = archive.find(path)
+    if idx is .Some(i) {
+        return archive.entries()[i].uncompressed_size
+    }
+    0
 }
 
 priv fn entry_text(archive: zip.Archive, path: str) -> str {
@@ -447,7 +491,91 @@ pub fn open(data: [u8]) -> Book {
 /// (images, styles, fonts, as base64) are read too. Search
 /// and locations open without them; the chapters are the same.
 pub fn open_with(data: [u8], options: Options) -> Book {
-    let archive = (try zip.Archive.from_bytes(data)).ok()
+    parse(data, Mode {
+        resources: options.resources, index: false,
+        chapter: 0, one_chapter: false, resource: "",
+    })
+}
+
+/// Open one EPUB lightly: everything open() answers, except
+/// chapter XHTML and resource bytes stay in the book. Chapters
+/// carry href, title, linear, word count, and CFI; resources
+/// carry path, media type, and size. Fetch what is shown with
+/// chapter_at and resource_at, so opening a huge book costs
+/// its metadata and text, not its pictures.
+pub fn open_index(data: [u8]) -> Book {
+    parse(data, Mode {
+        resources: false, index: true,
+        chapter: 0, one_chapter: false, resource: "",
+    })
+}
+
+/// Fetch one chapter by its index in the chapters list an
+/// open or open_index answered with. Only that chapter's
+/// XHTML is read; the rest of the book stays shut.
+pub fn chapter_at(data: [u8], index: u64) -> ChapterReply {
+    let book = parse(data, Mode {
+        resources: false, index: false,
+        chapter: index, one_chapter: true, resource: "",
+    })
+    if !book.ok {
+        return ChapterReply {
+            ok: false, error: book.error.clone(),
+            chapter: empty_chapter(),
+        }
+    }
+    if book.chapters.len() == 0 {
+        return ChapterReply {
+            ok: false, error: "not_found", chapter: empty_chapter(),
+        }
+    }
+    ChapterReply { ok: true, error: "", chapter: book.chapters[0].clone() }
+}
+
+/// Fetch one resource by its path, as listed by open_index.
+/// There is no size cap here beyond the zip limits: the caller
+/// asked for this one picture or font, so it comes whole.
+/// A scrambled font arrives unscrambled.
+pub fn resource_at(data: [u8], path: str) -> ResourceReply {
+    let book = parse(data, Mode {
+        resources: false, index: false,
+        chapter: 0, one_chapter: false, resource: path.clone(),
+    })
+    if !book.ok {
+        return ResourceReply {
+            ok: false, error: book.error.clone(),
+            resource: empty_resource(),
+        }
+    }
+    if book.resources.len() == 0 {
+        return ResourceReply {
+            ok: false, error: "not_found", resource: empty_resource(),
+        }
+    }
+    ResourceReply { ok: true, error: "", resource: book.resources[0].clone() }
+}
+
+priv fn empty_chapter() -> Chapter {
+    Chapter { href: "", title: "", html: "", linear: true, words: 0, cfi: "" }
+}
+
+priv fn empty_resource() -> Resource {
+    Resource { path: "", media_type: "", data: "", size: 0 }
+}
+
+// How much of the book one parse reads. Full open reads all;
+// index reads text but no pictures; one_chapter and resource
+// read only the piece asked for.
+priv struct Mode {
+    resources: bool,
+    index: bool,
+    chapter: u64,
+    one_chapter: bool,
+    resource: str,
+}
+
+priv fn parse(data: [u8], mode: Mode) -> Book {
+    let archive = (try zip.Archive.from_bytes_with(data, zip_options())).ok()
         ?? return empty_book("not_a_book")
     // Font scrambles can be undone; anything else in here is a lock.
     let scrambled: Vec<epub.fonts.Scrambled> = []
@@ -745,7 +873,37 @@ pub fn open_with(data: [u8], options: Options) -> Book {
             || mt.starts_with("video/") || mt == "text/css"
             || mt.contains("font") || mt == "application/font-woff"
             || mt == "application/vnd.ms-opentype"
-        if wanted && options.resources {
+        if !mode.resource.is_empty() {
+            // One resource asked for by path: whole, whatever its
+            // size, a scrambled font unscrambled.
+            if item.href == mode.resource {
+                let bytes = entry_bytes(archive, item.href)
+                for entry in scrambled {
+                    if entry.path == item.href {
+                        bytes = epub.fonts.unscramble(bytes, entry.scheme, identifier)
+                    }
+                }
+                if bytes.len() > 0 {
+                    resources.push(Resource {
+                        path: item.href.clone(),
+                        media_type: mt.clone(),
+                        data: std.enc.base64_str(bytes.view_of(), .Standard),
+                        size: bytes.len(),
+                    })
+                }
+            }
+        } else if wanted && mode.index {
+            // Light open: name and size only, bytes stay shut.
+            let size = entry_size(archive, item.href)
+            if size > 0 {
+                resources.push(Resource {
+                    path: item.href.clone(),
+                    media_type: mt.clone(),
+                    data: "",
+                    size,
+                })
+            }
+        } else if wanted && mode.resources {
             let bytes = entry_bytes(archive, item.href)
             for entry in scrambled {
                 if entry.path == item.href {
@@ -757,6 +915,7 @@ pub fn open_with(data: [u8], options: Options) -> Book {
                     path: item.href.clone(),
                     media_type: mt.clone(),
                     data: std.enc.base64_str(bytes.view_of(), .Standard),
+                    size: bytes.len(),
                 })
             }
         }
@@ -800,36 +959,50 @@ pub fn open_with(data: [u8], options: Options) -> Book {
     }
     let chapters: Vec<Chapter> = []
     let total_words: u64 = 0
-    for ref in spine {
-        let idx = by_id.lookup(ref.0)
-        if idx is .None {
-            continue
-        }
-        let item = items[idx ?? 0]
-        let html = entry_text(archive, item.href)
-        if html.is_empty() {
-            continue
-        }
-        let chap_title = ""
-        for t in toc {
-            if epub.internal.split_fragment(t.href).0 == item.href {
-                chap_title = t.label.clone()
-                break
+    let spine_at: u64 = 0
+    if mode.resource.is_empty() {
+        for ref in spine {
+            let idx = by_id.lookup(ref.0)
+            if idx is .None {
+                continue
             }
+            let item = items[idx ?? 0]
+            // A chapter is in the list when its file is there and
+            // not empty; that rule is the same in every mode, so
+            // chapter numbers never shift between opens.
+            if entry_size(archive, item.href) == 0 {
+                continue
+            }
+            let chap_title = ""
+            for t in toc {
+                if epub.internal.split_fragment(t.href).0 == item.href {
+                    chap_title = t.label.clone()
+                    break
+                }
+            }
+            let spine_step = (spine_at + 1) * 2
+            if mode.one_chapter && spine_at != mode.chapter {
+                spine_at += 1
+                continue
+            }
+            // Word counts are read at open, light or full, so the
+            // percent is exact from the first screen; only the
+            // pictures wait. A single fetched chapter counts too.
+            let html = entry_text(archive, item.href)
+            let words = epub.internal.count_words(epub.internal.chapter_display(html))
+            total_words += words
+            chapters.push(Chapter {
+                href: item.href.clone(),
+                title: chap_title,
+                html: if mode.index { "" } else { html },
+                linear: ref.1,
+                words,
+                cfi: "epubcfi(/6/$spine_step!/4)",
+            })
+            spine_at += 1
         }
-        let words = epub.internal.count_words(epub.internal.chapter_display(html))
-        total_words += words
-        let spine_step = (chapters.len() + 1) * 2
-        chapters.push(Chapter {
-            href: item.href.clone(),
-            title: chap_title,
-            html,
-            linear: ref.1,
-            words,
-            cfi: "epubcfi(/6/$spine_step!/4)",
-        })
     }
-    if chapters.len() == 0 {
+    if chapters.len() == 0 && mode.resource.is_empty() && !mode.one_chapter {
         return empty_book("not_a_book")
     }
     Book {

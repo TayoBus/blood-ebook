@@ -118,3 +118,48 @@ test "older guide and printed pages, isbn by shape" {
     assert isbn_of("urn:isbn:9791090636071", "") == "9791090636071"
     assert isbn_of("urn:uuid:abc", "") == ""
 }
+
+test "light open, one chapter, one resource" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Picture Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c2\" href=\"gone.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c3\" href=\"ch3.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"pic\" href=\"pic.png\" media-type=\"image/png\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"c2\"/><itemref idref=\"c3\"/></spine></package>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><body><p>First page words</p><img src=\"pic.png\"/></body></html>", .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/ch3.xhtml",
+        "<html><body><p>Third page</p></body></html>", .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/pic.png", "not really a png", .Stored)
+    let bytes = archive.to_bytes()
+    let index = open_index(bytes)
+    assert index.ok
+    // The missing spine file is skipped in every mode, so chapter
+    // numbers agree between the light open and a fetched chapter.
+    assert index.chapters.len() == 2
+    assert index.chapters[0].html.is_empty()
+    assert index.chapters[0].words > 0
+    assert index.total_words > 0
+    assert index.resources.len() == 1
+    assert index.resources[0].data.is_empty()
+    assert index.resources[0].size == 16
+    let second = chapter_at(bytes, 1)
+    assert second.ok
+    assert second.chapter.href == "EPUB/ch3.xhtml"
+    assert second.chapter.html.contains("Third page")
+    assert second.chapter.cfi == "epubcfi(/6/4!/4)"
+    assert !chapter_at(bytes, 9).ok
+    let pic = resource_at(bytes, "EPUB/pic.png")
+    assert pic.ok
+    assert pic.resource.media_type == "image/png"
+    assert pic.resource.size == 16
+    assert !pic.resource.data.is_empty()
+    assert !resource_at(bytes, "EPUB/nope.png").ok
+    // The full open is unchanged: html and bytes ride along.
+    let full = open(bytes)
+    assert full.ok && !full.chapters[0].html.is_empty()
+    assert !full.resources[0].data.is_empty()
+    assert full.resources[0].size == 16
+}
