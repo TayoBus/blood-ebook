@@ -163,3 +163,52 @@ test "light open, one chapter, one resource" {
     assert !full.resources[0].data.is_empty()
     assert full.resources[0].size == 16
 }
+
+test "a chapter that carries its own narration" {
+    assert clock_ms("0:00:01.500") == 1500
+    assert clock_ms("1:02.5") == 62500
+    assert clock_ms("2.25s") == 2250
+    assert clock_ms("750ms") == 750
+    assert clock_ms("2min") == 120000
+    assert clock_ms("") == 0
+    assert clock_ms("soon") == 0
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Read To Me</dc:title><dc:language>en</dc:language><meta property=\"media:active-class\">-epub-media-overlay-active</meta></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c2\" href=\"ch2.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"n1\" href=\"audio/ch1.smil\" media-type=\"application/smil+xml\"/><item id=\"a1\" href=\"audio/ch1.mp3\" media-type=\"audio/mpeg\"/></manifest><spine><itemref idref=\"c1\" media-overlay=\"n1\"/><itemref idref=\"c2\"/></spine></package>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><body><p id=\"s1\">First sentence.</p><p id=\"s2\">Second one.</p></body></html>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/ch2.xhtml",
+        "<html><body><p>Quiet chapter.</p></body></html>", .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/audio/ch1.smil",
+        "<smil xmlns=\"http://www.w3.org/ns/SMIL\" xmlns:epub=\"http://www.idpf.org/2007/ops\" version=\"3.0\"><body><seq epub:textref=\"../ch1.xhtml\" epub:type=\"bodymatter\"><par id=\"p1\"><text src=\"../ch1.xhtml#s1\"/><audio src=\"ch1.mp3\" clipBegin=\"0:00:00.000\" clipEnd=\"0:00:01.250\"/></par><par id=\"p2\"><audio src=\"ch1.mp3\" clipBegin=\"1.25s\"/><text src=\"../ch1.xhtml#s2\"/></par><par id=\"p3\"><text src=\"https://example.com/ch1.xhtml#s3\"/><audio src=\"ch1.mp3\" clipBegin=\"3s\" clipEnd=\"4s\"/></par></seq></body></smil>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/audio/ch1.mp3",
+        "not really sound", .Stored)
+    let bytes = archive.to_bytes()
+    let book = open_index(bytes)
+    assert book.ok
+    assert book.narration_class == "-epub-media-overlay-active"
+    assert book.chapters[0].narration.len() == 2
+    assert book.chapters[0].narration[0].text_href == "EPUB/ch1.xhtml"
+    assert book.chapters[0].narration[0].fragment == "s1"
+    assert book.chapters[0].narration[0].audio == "EPUB/audio/ch1.mp3"
+    assert book.chapters[0].narration[0].begin_ms == 0
+    assert book.chapters[0].narration[0].end_ms == 1250
+    // Sound before words in a pair still makes one piece, and a
+    // missing end stays 0 for the next piece to close.
+    assert book.chapters[0].narration[1].fragment == "s2"
+    assert book.chapters[0].narration[1].begin_ms == 1250
+    assert book.chapters[0].narration[1].end_ms == 0
+    assert book.chapters[1].narration.len() == 0
+    // The sound itself is an ordinary resource, fetched when played.
+    assert book.resources.len() == 1
+    assert book.resources[0].path == "EPUB/audio/ch1.mp3"
+    let fetched = chapter_at(bytes, 0)
+    assert fetched.ok && fetched.chapter.narration.len() == 2
+}

@@ -12,6 +12,20 @@ pub struct TocItem {
     pub depth: u64,
 }
 
+// One spoken piece of a chapter that carries its own narration:
+// the words it speaks (a place in the chapter) and the sound of
+// them, from begin_ms to end_ms in the audio file. An end of 0
+// means the book did not say where the piece stops; the next
+// piece, or the end of the sound, says it instead.
+@derive(std.Json)
+pub struct NarrationCue {
+    pub text_href: str,
+    pub fragment: str,
+    pub audio: str,
+    pub begin_ms: u64,
+    pub end_ms: u64,
+}
+
 @derive(std.Json)
 pub struct Chapter {
     pub href: str,
@@ -20,6 +34,9 @@ pub struct Chapter {
     pub linear: bool,
     pub words: u64,
     pub cfi: str,
+    // The chapter's own narration, piece by piece, when the book
+    // carries one; empty for an ordinary chapter.
+    pub narration: Vec<NarrationCue>,
 }
 
 @derive(std.Json)
@@ -74,6 +91,9 @@ pub struct Book {
     pub toc: Vec<TocItem>,
     pub landmarks: Vec<Landmark>,
     pub page_list: Vec<PageMark>,
+    // The name the book gives the words being spoken, so its own
+    // styles can dress them; empty when it names none.
+    pub narration_class: str,
     pub chapters: Vec<Chapter>,
     pub resources: Vec<Resource>,
     pub total_words: u64,
@@ -127,6 +147,7 @@ priv fn empty_book(error: str) -> Book {
         toc: [],
         landmarks: [],
         page_list: [],
+        narration_class: "",
         chapters: [],
         resources: [],
         total_words: 0,
@@ -448,6 +469,149 @@ priv fn parse_page_list_ncx(events: Vec<epub.internal.Ev>, ncx_dir: str) -> Vec<
     pages
 }
 
+// A moment in a narration, as the book writes it: "0:01:02.500",
+// "1:02.5", "62.5s", "1500ms", "2min", "1h". Answers whole
+// thousandths of a second; a moment we cannot read is 0.
+priv fn clock_ms(value: str) -> u64 {
+    let v = epub.internal.lower_ascii(value.trim())
+    if v.is_empty() {
+        return 0
+    }
+    let scale: u64 = 1000
+    let number = v.clone()
+    if v.ends_with("ms") {
+        scale = 1
+        number = v[0..v.len() - 2].trim().clone()
+    } else if v.ends_with("min") {
+        scale = 60000
+        number = v[0..v.len() - 3].trim().clone()
+    } else if v.ends_with("s") {
+        number = v[0..v.len() - 1].trim().clone()
+    } else if v.ends_with("h") {
+        scale = 3600000
+        number = v[0..v.len() - 1].trim().clone()
+    }
+    // Hours, minutes, and seconds, each part plainer than the last;
+    // only the last part may carry a fraction.
+    let total: u64 = 0
+    let parts = number.split(":")
+    for i in 0..parts.len() {
+        let part = parts[i].trim()
+        let last = i + 1 == parts.len()
+        let whole = part.clone()
+        let fraction_ms: u64 = 0
+        let dot = (try part.find(".")).ok()
+        if dot is .Some(at) {
+            whole = part[0..at].clone()
+            let digits = part[at + 1..part.len()]
+            let taken: u64 = 0
+            let place: u64 = 100
+            let d: u64 = 0
+            loop {
+                if d >= digits.len() || taken >= 3 {
+                    break
+                }
+                let c = digits.byte(d)
+                if c < 48 || c > 57 {
+                    break
+                }
+                fraction_ms += (c - 48).to_u64() * place
+                place = place / 10
+                taken += 1
+                d += 1
+            }
+        }
+        let amount = (try std.num.parse_u64(
+            if whole.is_empty() { "0" } else { whole })).ok() ?? return 0
+        if last {
+            total = total * 60 + amount
+            return total * scale + fraction_ms * scale / 1000
+        }
+        total = total * 60 + amount
+    }
+    total * scale
+}
+
+// One piece of narration being gathered: its words and its sound
+// may arrive in either order inside their pair.
+priv struct CueParts {
+    text_href: str,
+    fragment: str,
+    audio: str,
+    begin_ms: u64,
+    end_ms: u64,
+    spoken: bool,
+}
+
+// The narration a book carries for one chapter: pairs of words and
+// sound, in the order they are spoken. Words or sound that point
+// outside the book are left behind; the chapter simply reads
+// without them.
+priv fn parse_narration(
+    events: Vec<epub.internal.Ev>, smil_dir: str,
+) -> Vec<NarrationCue> {
+    let cues: Vec<NarrationCue> = []
+    let open: Vec<CueParts> = []
+    for ev in events {
+        if ev.kind == 0 && ev.name == "par" {
+            open.push(CueParts {
+                text_href: "", fragment: "", audio: "",
+                begin_ms: 0, end_ms: 0, spoken: false,
+            })
+            continue
+        }
+        if ev.kind == 1 && ev.name == "par" {
+            if open.len() > 0 {
+                let _ = (try open.pop()).ok()
+            }
+            continue
+        }
+        if (ev.kind == 0 || ev.kind == 2)
+            && (ev.name == "text" || ev.name == "audio") {
+            if open.len() == 0 {
+                open.push(CueParts {
+                    text_href: "", fragment: "", audio: "",
+                    begin_ms: 0, end_ms: 0, spoken: false,
+                })
+            }
+            let at = open.len() - 1
+            let src = epub.internal.attr_of(ev, "src").trim()
+            if !src.is_empty() && !src.contains("://") {
+                let split = epub.internal.split_fragment(src)
+                if ev.name == "text" {
+                    open[at].text_href = epub.internal.resolve(smil_dir, split.0)
+                    let frag = split.1
+                    open[at].fragment = epub.internal.percent_decode(
+                        if frag.starts_with("#") {
+                            frag[1..frag.len()].clone()
+                        } else {
+                            frag.clone()
+                        })
+                } else {
+                    open[at].audio = epub.internal.resolve(smil_dir, split.0)
+                    open[at].begin_ms = clock_ms(
+                        epub.internal.attr_of(ev, "clipBegin"))
+                    open[at].end_ms = clock_ms(
+                        epub.internal.attr_of(ev, "clipEnd"))
+                }
+            }
+            if !open[at].spoken && !open[at].text_href.is_empty()
+                && !open[at].audio.is_empty() && cues.len() < 20000 {
+                let cue = NarrationCue {
+                    text_href: open[at].text_href.clone(),
+                    fragment: open[at].fragment.clone(),
+                    audio: open[at].audio.clone(),
+                    begin_ms: open[at].begin_ms,
+                    end_ms: open[at].end_ms,
+                }
+                open[at].spoken = true
+                cues.push(cue)
+            }
+        }
+    }
+    cues
+}
+
 // Some fixed-layout books say so only in Apple's display-options
 // file, never in the package itself.
 priv fn display_options_fixed(source: str) -> bool {
@@ -556,7 +720,10 @@ pub fn resource_at(data: [u8], path: str) -> ResourceReply {
 }
 
 priv fn empty_chapter() -> Chapter {
-    Chapter { href: "", title: "", html: "", linear: true, words: 0, cfi: "" }
+    Chapter {
+        href: "", title: "", html: "", linear: true, words: 0, cfi: "",
+        narration: [],
+    }
 }
 
 priv fn empty_resource() -> Resource {
@@ -625,10 +792,11 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     let flow = ""
     let spread = ""
     let unique_id = ""
+    let narration_class = ""
     let cover_id = ""
     let guide: Vec<Landmark> = []
     let items: Vec<Item> = []
-    let spine: Vec<(str, bool)> = []
+    let spine: Vec<(str, bool, str)> = []
     let ncx_id = ""
     let cur_text = ""
     let cur_tag = ""
@@ -679,7 +847,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                 }
             }
             if ev.name == "itemref" {
-                spine.push((epub.internal.attr_of(ev, "idref"), epub.internal.attr_of(ev, "linear") != "no"))
+                spine.push((epub.internal.attr_of(ev, "idref"), epub.internal.attr_of(ev, "linear") != "no", epub.internal.attr_of(ev, "media-overlay")))
             }
             if ev.name == "reference" {
                 // The older guide: the same shortcuts landmarks name.
@@ -806,6 +974,10 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                 if cur_meta_prop == "dcterms:date"
                     && published.is_empty() && !text.is_empty() {
                     published = text.clone()
+                }
+                if cur_meta_prop == "media:active-class"
+                    && narration_class.is_empty() && !text.is_empty() {
+                    narration_class = text.clone()
                 }
             }
             cur_tag = ""
@@ -991,6 +1163,21 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             let html = entry_text(archive, item.href)
             let words = epub.internal.count_words(epub.internal.chapter_display(html))
             total_words += words
+            // The chapter's own narration, when the spine names one
+            // for it and that file is in the book.
+            let narration: Vec<NarrationCue> = []
+            if !ref.2.is_empty() {
+                let overlay = by_id.lookup(ref.2)
+                if overlay is .Some(oi) {
+                    let smil = items[oi]
+                    let smil_text = entry_text(archive, smil.href)
+                    if !smil_text.is_empty() {
+                        narration = parse_narration(
+                            epub.internal.parse_xml(smil_text),
+                            epub.internal.dir_of(smil.href))
+                    }
+                }
+            }
             chapters.push(Chapter {
                 href: item.href.clone(),
                 title: chap_title,
@@ -998,6 +1185,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                 linear: ref.1,
                 words,
                 cfi: "epubcfi(/6/$spine_step!/4)",
+                narration,
             })
             spine_at += 1
         }
@@ -1028,6 +1216,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         toc,
         landmarks,
         page_list,
+        narration_class,
         chapters,
         resources,
         total_words,
