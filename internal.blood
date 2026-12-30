@@ -24,7 +24,391 @@ pub fn attr_of(ev: Ev, name: str) -> str {
             return a.value.clone()
         }
     }
+    // A chapter written as HTML may shout its attributes
+    // (ID=, HREF=); the name is the same name.
+    let want = lower_ascii(name)
+    for a in ev.attrs {
+        if lower_ascii(a.name) == want {
+            return a.value.clone()
+        }
+    }
     ""
+}
+
+// The named characters XHTML allows beyond XML's own five:
+// the Latin-1, symbol, and special sets a book may write as
+// &nbsp; or &mdash; instead of the character itself.
+priv fn entity_cp(name: str) -> u32 {
+    match name {
+        "AElig" => 198,
+        "Aacute" => 193,
+        "Acirc" => 194,
+        "Agrave" => 192,
+        "Alpha" => 913,
+        "Aring" => 197,
+        "Atilde" => 195,
+        "Auml" => 196,
+        "Beta" => 914,
+        "Ccedil" => 199,
+        "Chi" => 935,
+        "Dagger" => 8225,
+        "Delta" => 916,
+        "ETH" => 208,
+        "Eacute" => 201,
+        "Ecirc" => 202,
+        "Egrave" => 200,
+        "Epsilon" => 917,
+        "Eta" => 919,
+        "Euml" => 203,
+        "Gamma" => 915,
+        "Iacute" => 205,
+        "Icirc" => 206,
+        "Igrave" => 204,
+        "Iota" => 921,
+        "Iuml" => 207,
+        "Kappa" => 922,
+        "Lambda" => 923,
+        "Mu" => 924,
+        "Ntilde" => 209,
+        "Nu" => 925,
+        "OElig" => 338,
+        "Oacute" => 211,
+        "Ocirc" => 212,
+        "Ograve" => 210,
+        "Omega" => 937,
+        "Omicron" => 927,
+        "Oslash" => 216,
+        "Otilde" => 213,
+        "Ouml" => 214,
+        "Phi" => 934,
+        "Pi" => 928,
+        "Prime" => 8243,
+        "Psi" => 936,
+        "Rho" => 929,
+        "Scaron" => 352,
+        "Sigma" => 931,
+        "THORN" => 222,
+        "Tau" => 932,
+        "Theta" => 920,
+        "Uacute" => 218,
+        "Ucirc" => 219,
+        "Ugrave" => 217,
+        "Upsilon" => 933,
+        "Uuml" => 220,
+        "Xi" => 926,
+        "Yacute" => 221,
+        "Yuml" => 376,
+        "Zeta" => 918,
+        "aacute" => 225,
+        "acirc" => 226,
+        "acute" => 180,
+        "aelig" => 230,
+        "agrave" => 224,
+        "alefsym" => 8501,
+        "alpha" => 945,
+        "amp" => 38,
+        "and" => 8743,
+        "ang" => 8736,
+        "apos" => 39,
+        "aring" => 229,
+        "asymp" => 8776,
+        "atilde" => 227,
+        "auml" => 228,
+        "bdquo" => 8222,
+        "beta" => 946,
+        "brvbar" => 166,
+        "bull" => 8226,
+        "cap" => 8745,
+        "ccedil" => 231,
+        "cedil" => 184,
+        "cent" => 162,
+        "chi" => 967,
+        "circ" => 710,
+        "clubs" => 9827,
+        "cong" => 8773,
+        "copy" => 169,
+        "crarr" => 8629,
+        "cup" => 8746,
+        "curren" => 164,
+        "dArr" => 8659,
+        "dagger" => 8224,
+        "darr" => 8595,
+        "deg" => 176,
+        "delta" => 948,
+        "diams" => 9830,
+        "divide" => 247,
+        "eacute" => 233,
+        "ecirc" => 234,
+        "egrave" => 232,
+        "empty" => 8709,
+        "emsp" => 8195,
+        "ensp" => 8194,
+        "epsilon" => 949,
+        "equiv" => 8801,
+        "eta" => 951,
+        "eth" => 240,
+        "euml" => 235,
+        "euro" => 8364,
+        "exist" => 8707,
+        "fnof" => 402,
+        "forall" => 8704,
+        "frac12" => 189,
+        "frac14" => 188,
+        "frac34" => 190,
+        "frasl" => 8260,
+        "gamma" => 947,
+        "ge" => 8805,
+        "gt" => 62,
+        "hArr" => 8660,
+        "harr" => 8596,
+        "hearts" => 9829,
+        "hellip" => 8230,
+        "iacute" => 237,
+        "icirc" => 238,
+        "iexcl" => 161,
+        "igrave" => 236,
+        "image" => 8465,
+        "infin" => 8734,
+        "int" => 8747,
+        "iota" => 953,
+        "iquest" => 191,
+        "isin" => 8712,
+        "iuml" => 239,
+        "kappa" => 954,
+        "lArr" => 8656,
+        "lambda" => 955,
+        "lang" => 9001,
+        "laquo" => 171,
+        "larr" => 8592,
+        "lceil" => 8968,
+        "ldquo" => 8220,
+        "le" => 8804,
+        "lfloor" => 8970,
+        "lowast" => 8727,
+        "loz" => 9674,
+        "lrm" => 8206,
+        "lsaquo" => 8249,
+        "lsquo" => 8216,
+        "lt" => 60,
+        "macr" => 175,
+        "mdash" => 8212,
+        "micro" => 181,
+        "middot" => 183,
+        "minus" => 8722,
+        "mu" => 956,
+        "nabla" => 8711,
+        "nbsp" => 160,
+        "ndash" => 8211,
+        "ne" => 8800,
+        "ni" => 8715,
+        "not" => 172,
+        "notin" => 8713,
+        "nsub" => 8836,
+        "ntilde" => 241,
+        "nu" => 957,
+        "oacute" => 243,
+        "ocirc" => 244,
+        "oelig" => 339,
+        "ograve" => 242,
+        "oline" => 8254,
+        "omega" => 969,
+        "omicron" => 959,
+        "oplus" => 8853,
+        "or" => 8744,
+        "ordf" => 170,
+        "ordm" => 186,
+        "oslash" => 248,
+        "otilde" => 245,
+        "otimes" => 8855,
+        "ouml" => 246,
+        "para" => 182,
+        "part" => 8706,
+        "permil" => 8240,
+        "perp" => 8869,
+        "phi" => 966,
+        "pi" => 960,
+        "piv" => 982,
+        "plusmn" => 177,
+        "pound" => 163,
+        "prime" => 8242,
+        "prod" => 8719,
+        "prop" => 8733,
+        "psi" => 968,
+        "quot" => 34,
+        "rArr" => 8658,
+        "radic" => 8730,
+        "rang" => 9002,
+        "raquo" => 187,
+        "rarr" => 8594,
+        "rceil" => 8969,
+        "rdquo" => 8221,
+        "real" => 8476,
+        "reg" => 174,
+        "rfloor" => 8971,
+        "rho" => 961,
+        "rlm" => 8207,
+        "rsaquo" => 8250,
+        "rsquo" => 8217,
+        "sbquo" => 8218,
+        "scaron" => 353,
+        "sdot" => 8901,
+        "sect" => 167,
+        "shy" => 173,
+        "sigma" => 963,
+        "sigmaf" => 962,
+        "sim" => 8764,
+        "spades" => 9824,
+        "sub" => 8834,
+        "sube" => 8838,
+        "sum" => 8721,
+        "sup" => 8835,
+        "sup1" => 185,
+        "sup2" => 178,
+        "sup3" => 179,
+        "supe" => 8839,
+        "szlig" => 223,
+        "tau" => 964,
+        "there4" => 8756,
+        "theta" => 952,
+        "thetasym" => 977,
+        "thinsp" => 8201,
+        "thorn" => 254,
+        "tilde" => 732,
+        "times" => 215,
+        "trade" => 8482,
+        "uArr" => 8657,
+        "uacute" => 250,
+        "uarr" => 8593,
+        "ucirc" => 251,
+        "ugrave" => 249,
+        "uml" => 168,
+        "upsih" => 978,
+        "upsilon" => 965,
+        "uuml" => 252,
+        "weierp" => 8472,
+        "xi" => 958,
+        "yacute" => 253,
+        "yen" => 165,
+        "yuml" => 255,
+        "zeta" => 950,
+        "zwj" => 8205,
+        "zwnj" => 8204,
+        _ => 0,
+    }
+}
+
+priv fn is_entity_name_byte(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        || (c >= 48 && c <= 57)
+}
+
+// Text as written, with character references read: the five
+// XML names, the XHTML names above, and numbers. One pass, so
+// &amp;nbsp; stays the literal word and a bare & stays an &;
+// a name nobody knows stays as written too.
+pub fn decode_entities(content: [u8]) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        if at >= content.len() {
+            break
+        }
+        if content[at] != 38 {
+            // Copy up to the next ampersand whole.
+            let end = at + 1
+            loop {
+                if end >= content.len() || content[end] == 38 {
+                    break
+                }
+                end += 1
+            }
+            out.push(std.text.from_utf8_lossy(content[at..end]))
+            at = end
+            continue
+        }
+        let semi = at + 1
+        loop {
+            if semi >= content.len() || semi > at + 12
+                || content[semi] == 38 {
+                break
+            }
+            if content[semi] == 59 {
+                break
+            }
+            semi += 1
+        }
+        let cp: u32 = 0
+        if semi < content.len() && content[semi] == 59
+            && semi > at + 1 {
+            if content[at + 1] == 35 {
+                // A number, decimal or hexadecimal.
+                let hex = semi > at + 2
+                    && (content[at + 2] == 120 || content[at + 2] == 88)
+                let value: u64 = 0
+                let digits: u64 = 0
+                let valid = true
+                let i = if hex { at + 3 } else { at + 2 }
+                loop {
+                    if i >= semi {
+                        break
+                    }
+                    let c = content[i]
+                    let digit: u64 = if hex {
+                        if c >= 48 && c <= 57 {
+                            (c - 48).to_u64()
+                        } else if c >= 97 && c <= 102 {
+                            (c - 87).to_u64()
+                        } else if c >= 65 && c <= 70 {
+                            (c - 55).to_u64()
+                        } else {
+                            valid = false
+                            0
+                        }
+                    } else if c >= 48 && c <= 57 {
+                        (c - 48).to_u64()
+                    } else {
+                        valid = false
+                        0
+                    }
+                    value = value * (if hex { 16 } else { 10 }) + digit
+                    if value > 1114111 {
+                        valid = false
+                    }
+                    digits += 1
+                    i += 1
+                }
+                if valid && digits > 0 && value > 0
+                    && !(value >= 55296 && value <= 57343) {
+                    cp = value.to_u32()
+                }
+            } else {
+                let name_ok = true
+                let i = at + 1
+                loop {
+                    if i >= semi {
+                        break
+                    }
+                    if !is_entity_name_byte(content[i]) {
+                        name_ok = false
+                    }
+                    i += 1
+                }
+                if name_ok {
+                    let name = std.text.from_utf8_lossy(
+                        content[at + 1..semi])
+                    cp = entity_cp(name)
+                }
+            }
+        }
+        if cp > 0 {
+            out.push(std.text.from_scalar(cp))
+            at = semi + 1
+        } else {
+            out.push("&")
+            at += 1
+        }
+    }
+    out
 }
 
 pub fn parse_xml(source: str) -> Vec<Ev> {
@@ -62,12 +446,18 @@ pub fn parse_xml(source: str) -> Vec<Ev> {
                         }
                         if next is .Some(a) {
                             let an = std.text.from_utf8_slice(a.local(buf)) ?? ""
-                            attrs.push(Attr { name: an, value: a.value(buf) })
+                            attrs.push(Attr { name: an, value: decode_entities(a.raw_value(buf)) })
                         }
                     }
                 }
                 let text = if kind == 3 {
-                    xml.decode(token.content(buf))
+                    if token.kind == .Cdata {
+                        // CDATA is literal: what is written is
+                        // what it says, entities and all.
+                        std.text.from_utf8_lossy(token.content(buf))
+                    } else {
+                        decode_entities(token.content(buf))
+                    }
                 } else {
                     ""
                 }
@@ -91,6 +481,11 @@ pub fn hex_val(c: u8) -> u64 {
     0
 }
 
+priv fn is_hex(c: u8) -> bool {
+    (c >= 48 && c <= 57) || (c >= 97 && c <= 102)
+        || (c >= 65 && c <= 70)
+}
+
 pub fn percent_decode(s: str) -> str {
     let bytes: Vec<u8> = []
     let i: u64 = 0
@@ -99,8 +494,47 @@ pub fn percent_decode(s: str) -> str {
             break
         }
         let c = s.byte(i)
-        if c == 37 && i + 2 < s.len() {
-            bytes.push((hex_val(s.byte(i + 1)) * 16 + hex_val(s.byte(i + 2))).to_u8())
+        // Only a real percent code decodes; a stray % in
+        // "100%zz" is a percent sign, not a NUL.
+        if c == 37 && i + 2 < s.len()
+            && is_hex(s.byte(i + 1)) && is_hex(s.byte(i + 2)) {
+            bytes.push((hex_val(s.byte(i + 1)) * 16
+                + hex_val(s.byte(i + 2))).to_u8())
+            i += 3
+        } else {
+            bytes.push(c)
+            i += 1
+        }
+    }
+    std.text.from_utf8(bytes) ?? s.clone()
+}
+
+// One path segment decoded, except an encoded slash stays
+// encoded: %2F is part of a name, never a step into a folder,
+// so it cannot smuggle a .. past the segment walk below.
+priv fn percent_decode_segment(s: str) -> str {
+    let bytes: Vec<u8> = []
+    let i: u64 = 0
+    loop {
+        if i >= s.len() {
+            break
+        }
+        let c = s.byte(i)
+        if c == 37 && i + 2 < s.len()
+            && is_hex(s.byte(i + 1)) && is_hex(s.byte(i + 2)) {
+            let value = hex_val(s.byte(i + 1)) * 16
+                + hex_val(s.byte(i + 2))
+            if value == 47 {
+                bytes.push(37)
+                bytes.push(50)
+                bytes.push(70)
+            } else if value == 92 {
+                bytes.push(37)
+                bytes.push(53)
+                bytes.push(67)
+            } else {
+                bytes.push(value.to_u8())
+            }
             i += 3
         } else {
             bytes.push(c)
@@ -119,9 +553,12 @@ pub fn dir_of(path: str) -> str {
 }
 
 pub fn resolve(base_dir: str, href: str) -> str {
-    let clean = percent_decode(href)
+    let clean = href.trim()
+    if clean.is_empty() {
+        return ""
+    }
     let joined = if base_dir.is_empty() || clean.starts_with("/") {
-        clean.trim()
+        clean.clone()
     } else {
         "$base_dir/$clean"
     }
@@ -136,7 +573,7 @@ pub fn resolve(base_dir: str, href: str) -> str {
             }
             continue
         }
-        out.push(part.clone())
+        out.push(percent_decode_segment(part))
     }
     std.text.join(out, "/")
 }
@@ -146,8 +583,45 @@ pub fn split_fragment(href: str) -> (str, str) {
     (href[0..idx].clone(), href[idx..href.len()].clone())
 }
 
+// A link as a place in the book: "#sec2" alone names a place
+// in the file the link sits in, not a folder.
+pub fn resolve_href(base_dir: str, current: str, href: str) -> str {
+    let split = split_fragment(href.trim())
+    if split.0.is_empty() {
+        return "$current${split.1}"
+    }
+    let resolved = resolve(base_dir, split.0)
+    "$resolved${split.1}"
+}
+
+pub fn whitespace_tokens(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    let at: u64 = 0
+    loop {
+        if at >= s.len() {
+            break
+        }
+        let d = std.text.decode_char(s, at)
+        if d.c == 32 || d.c == 9 || d.c == 10 || d.c == 13
+            || d.c == 12 {
+            if !cur.is_empty() {
+                out.push(cur.clone())
+                cur = ""
+            }
+        } else {
+            cur.push(s[at..at + d.len])
+        }
+        at += d.len
+    }
+    if !cur.is_empty() {
+        out.push(cur)
+    }
+    out
+}
+
 pub fn has_prop(properties: str, want: str) -> bool {
-    for p in properties.split(" ") {
+    for p in whitespace_tokens(properties) {
         if p == want {
             return true
         }
@@ -174,10 +648,9 @@ pub fn lower_ascii(s: str) -> str {
 }
 
 pub fn first_token(s: str) -> str {
-    for p in s.split(" ") {
-        if !p.is_empty() {
-            return p.clone()
-        }
+    let tokens = whitespace_tokens(s)
+    if tokens.len() > 0 {
+        return tokens[0].clone()
     }
     ""
 }
@@ -186,21 +659,47 @@ pub fn first_token(s: str) -> str {
 // should see the words, not the tags around them.
 pub fn strip_tags(s: str) -> str {
     let out = ""
-    let inside = false
     let at: u64 = 0
     loop {
         if at >= s.len() {
             break
         }
         let d = std.text.decode_char(s, at)
-        if d.c == 60 {
-            inside = true
-            out.push(" ")
-        } else if d.c == 62 {
-            inside = false
-        } else if !inside {
-            out.push(s[at..at + d.len])
+        // A less-than starts a tag only when a tag could follow
+        // it and a greater-than closes it; "1 < 2" is arithmetic,
+        // not markup, and the rest of the sentence stays.
+        let is_tag = false
+        if d.c == 60 && at + 1 < s.len() {
+            let next = cp_at(s, at + 1)
+            let letter = (next >= 65 && next <= 90)
+                || (next >= 97 && next <= 122)
+            let closing = next == 47 && at + 2 < s.len()
+                && ((cp_at(s, at + 2) >= 65 && cp_at(s, at + 2) <= 90)
+                    || (cp_at(s, at + 2) >= 97
+                        && cp_at(s, at + 2) <= 122))
+            if letter || closing || next == 33 || next == 63 {
+                let scan = at + 1
+                loop {
+                    if scan >= s.len() {
+                        break
+                    }
+                    if cp_at(s, scan) == 62 {
+                        is_tag = true
+                        break
+                    }
+                    if cp_at(s, scan) == 60 {
+                        break
+                    }
+                    scan += char_len_at(s, scan)
+                }
+                if is_tag {
+                    out.push(" ")
+                    at = scan + 1
+                    continue
+                }
+            }
         }
+        out.push(s[at..at + d.len])
         at += d.len
     }
     out
@@ -264,10 +763,23 @@ pub struct TextSeg {
     pub space_before: bool,
 }
 
+// One element of the chapter and where its words begin in the
+// shown text, so a place name can be checked against the
+// chapter it claims to name.
+pub struct ElementMark {
+    pub path: str,
+    pub at: u64,
+}
+
 pub struct ChapterText {
     pub display: str,
     pub paras: Vec<ParaMark>,
     pub segs: Vec<TextSeg>,
+    // The step the chapter's root sits at: /4 when a head comes
+    // before the body, /2 when the body (or an SVG root) is the
+    // first element there is.
+    pub root_path: str,
+    pub elements: Vec<ElementMark>,
 }
 
 pub fn is_block(name: str) -> bool {
@@ -276,7 +788,7 @@ pub fn is_block(name: str) -> bool {
         || name == "h6" || name == "td" || name == "blockquote"
         || name == "section" || name == "article" || name == "header"
         || name == "footer" || name == "nav" || name == "tr"
-        || name == "figcaption" || name == "pre"
+        || name == "figcaption" || name == "pre" || name == "hr"
 }
 
 pub fn is_space_cp(cp: u32) -> bool {
@@ -323,19 +835,88 @@ pub fn utf16_len(text: str) -> u64 {
     total
 }
 
+priv fn is_void(name: str) -> bool {
+    // HTML elements that never hold anything and are written
+    // without a closing tag as often as with one.
+    name == "area" || name == "base" || name == "br"
+        || name == "col" || name == "embed" || name == "hr"
+        || name == "img" || name == "input" || name == "link"
+        || name == "meta" || name == "param" || name == "source"
+        || name == "track" || name == "wbr"
+}
+
+priv fn step_with_id(step: u64, id: str) -> str {
+    let out = "/$step"
+    if !id.is_empty() {
+        let escaped = escape_assertion(id)
+        out.push("[$escaped]")
+    }
+    out
+}
+
+// The CFI path of the element on top of the stack. The body
+// names its own step (a head before it makes it /4, no head
+// makes it /2); a chapter with no body is shown inside one
+// anyway, so its elements are the body's children; an SVG
+// chapter's words sit under the svg root itself.
+priv fn stack_path(
+    names: Vec<str>, steps: Vec<u64>, ids: Vec<str>,
+) -> str {
+    let from: u64 = 0
+    let path = ""
+    let rooted = false
+    for i in 0..names.len() {
+        if names[i] == "body" {
+            path = step_with_id(steps[i], ids[i])
+            from = i + 1
+            rooted = true
+        }
+    }
+    if !rooted {
+        for i in 0..names.len() {
+            if names[i] == "html" {
+                path = "/4"
+                from = i + 1
+                rooted = true
+            }
+        }
+    }
+    if !rooted {
+        if names.len() > 0
+            && (names[0] == "svg" || names[0] == "math") {
+            path = ""
+            from = 0
+        } else {
+            path = "/4"
+            from = 0
+        }
+    }
+    for i in from..names.len() {
+        path.push(step_with_id(steps[i], ids[i]))
+    }
+    path
+}
+
 pub fn chapter_text(html: str) -> ChapterText {
     let events = parse_xml(html)
     let has_body = false
     for ev in events {
-        if ev.name == "body" {
+        let name = lower_ascii(ev.name)
+        if name == "body" {
             has_body = true
         }
     }
     let display = ""
     let paras: Vec<ParaMark> = []
     let segs: Vec<TextSeg> = []
+    let elements: Vec<ElementMark> = []
+    let root_path = "/4"
     let in_body = !has_body
-    let skip_depth: u64 = 0
+    // Elements whose words are not shown (script, style, the
+    // head), as a stack of names: an unclosed <p> inside a
+    // <noscript> cannot wedge the rest of the chapter shut,
+    // because closing the noscript pops through it.
+    let skip_names: Vec<str> = []
     // Element stack for CFI paths: names, own step, own id, and how
     // many element children each has had so far. The first element
     // child is step /2, the second /4; the text before the first is
@@ -350,6 +931,7 @@ pub fn chapter_text(html: str) -> ChapterText {
     let run_chars: u64 = 0
     let in_run = false
     for ev in events {
+        let name = lower_ascii(ev.name)
         if ev.kind == 0 || ev.kind == 2 {
             in_run = false
             let parent_kids: u64 = 0
@@ -358,55 +940,69 @@ pub fn chapter_text(html: str) -> ChapterText {
                 stack_kids[stack_kids.len() - 1] = parent_kids
             }
             let step = if parent_kids == 0 { 2 } else { parent_kids * 2 }
-            if ev.name == "body" {
+            let empty = ev.kind == 2 || is_void(name)
+            if name == "body" && ev.kind == 0 {
                 in_body = true
+                root_path = "/$step"
             }
-            if in_body && skip_depth == 0 {
-                if ev.name == "script" || ev.name == "style"
-                    || ev.name == "noscript" || ev.name == "template" {
-                    if ev.kind == 0 {
-                        skip_depth += 1
+            if !has_body && stack_names.len() == 0
+                && (name == "svg" || name == "math") {
+                root_path = "/2"
+            }
+            let skipping = skip_names.len() > 0
+            if !skipping && in_body
+                && (name == "script" || name == "style"
+                    || name == "noscript" || name == "template") {
+                if !empty {
+                    skip_names.push(name.clone())
+                }
+            } else if !skipping && !in_body && name == "head"
+                && !empty {
+                skip_names.push(name.clone())
+            } else if skipping && !empty {
+                skip_names.push(name.clone())
+            } else if in_body && !skipping {
+                if is_block(name) || name == "br" {
+                    push_space(mut display)
+                }
+                if name == "p" {
+                    paras.push(ParaMark { at: display.len() })
+                }
+            }
+            if in_body && skip_names.len() == 0 {
+                // Name the element itself, for checking place
+                // names against this chapter later.
+                let own = if name == "body" {
+                    step_with_id(step, attr_of(ev, "id"))
+                } else if stack_names.len() == 0 {
+                    if name == "svg" || name == "math" {
+                        step_with_id(step, attr_of(ev, "id"))
+                    } else {
+                        let inner = step_with_id(step, attr_of(ev, "id"))
+                        "/4$inner"
                     }
                 } else {
-                    if is_block(ev.name) || ev.name == "br" {
-                        push_space(mut display)
-                    }
-                    if ev.name == "p" {
-                        paras.push(ParaMark { at: display.len() })
-                    }
+                    let parent = stack_path(
+                        stack_names, stack_steps, stack_ids)
+                    let inner = step_with_id(step, attr_of(ev, "id"))
+                    "$parent$inner"
                 }
-            } else if skip_depth > 0 && ev.kind == 0 {
-                skip_depth += 1
+                elements.push(ElementMark {
+                    path: own, at: display.len(),
+                })
             }
-            if ev.kind == 0 {
-                stack_names.push(ev.name.clone())
+            if !empty {
+                stack_names.push(name.clone())
                 stack_steps.push(step)
                 stack_ids.push(attr_of(ev, "id"))
                 stack_kids.push(0)
             }
         }
-        if ev.kind == 3 && in_body && skip_depth == 0 {
-            // The path from the body to this text step. A chapter
-            // with no body element is shown inside one anyway, so
-            // its elements are named as the body's children.
-            let path = "/4"
-            let from: u64 = 0
-            for i in 0..stack_names.len() {
-                if stack_names[i] == "body" {
-                    from = i + 1
-                    if !stack_ids[i].is_empty() {
-                        let id = escape_assertion(stack_ids[i])
-                        path.push("[$id]")
-                    }
-                }
-            }
-            for i in from..stack_names.len() {
-                let st = stack_steps[i]
-                path.push("/$st")
-                if !stack_ids[i].is_empty() {
-                    let id = escape_assertion(stack_ids[i])
-                    path.push("[$id]")
-                }
+        if ev.kind == 3 && in_body && skip_names.len() == 0 {
+            let path = if stack_names.len() == 0 {
+                "/4"
+            } else {
+                stack_path(stack_names, stack_steps, stack_ids)
             }
             let kids = if stack_kids.len() > 0 {
                 stack_kids[stack_kids.len() - 1]
@@ -440,23 +1036,72 @@ pub fn chapter_text(html: str) -> ChapterText {
         }
         if ev.kind == 1 {
             in_run = false
-            if skip_depth > 0 {
-                skip_depth -= 1
-            } else if in_body && is_block(ev.name) {
+            if skip_names.len() > 0 {
+                // Pop through the matching name, if it is in
+                // there; an end tag for something opened before
+                // the skipped part leaves the skip alone.
+                let at = skip_names.len()
+                let found = false
+                let i = skip_names.len()
+                loop {
+                    if i == 0 {
+                        break
+                    }
+                    i -= 1
+                    if skip_names[i] == name {
+                        at = i
+                        found = true
+                        break
+                    }
+                }
+                if found {
+                    loop {
+                        if skip_names.len() <= at {
+                            break
+                        }
+                        let _ = (try skip_names.pop()).ok() ?? ""
+                    }
+                }
+            } else if in_body && is_block(name) {
                 push_space(mut display)
             }
-            if ev.name == "body" {
+            if name == "body" {
                 in_body = false
+                skip_names.clear()
             }
-            if stack_names.len() > 0 {
-                let _ = (try stack_names.pop()).ok() ?? ""
-                let _ = (try stack_steps.pop()).ok() ?? 0
-                let _ = (try stack_ids.pop()).ok() ?? ""
-                let _ = (try stack_kids.pop()).ok() ?? 0
+            // Pop through the matching element; a stray end tag
+            // (</br>, a second </p>) pops nothing.
+            let at = stack_names.len()
+            let found = false
+            let i = stack_names.len()
+            loop {
+                if i == 0 {
+                    break
+                }
+                i -= 1
+                if stack_names[i] == name {
+                    at = i
+                    found = true
+                    break
+                }
+            }
+            if found {
+                loop {
+                    if stack_names.len() <= at {
+                        break
+                    }
+                    let _ = (try stack_names.pop()).ok() ?? ""
+                    let _ = (try stack_steps.pop()).ok() ?? 0
+                    let _ = (try stack_ids.pop()).ok() ?? ""
+                    let _ = (try stack_kids.pop()).ok() ?? 0
+                }
             }
         }
     }
-    ChapterText { display: display.trim().clone(), paras, segs }
+    ChapterText {
+        display: display.trim().clone(), paras, segs,
+        root_path, elements,
+    }
 }
 
 pub fn chapter_display(html: str) -> str {
@@ -486,8 +1131,7 @@ pub fn char_slice(s: str, from: u64, to: u64) -> str {
 // display collapses whitespace, so a run is walked again the same
 // way to find which written character a display character came
 // from; the answer counts UTF-16 units into the text step.
-pub fn seg_point(chapter: u64, seg: TextSeg, at: u64) -> str {
-    let spine_step = (chapter + 1) * 2
+pub fn seg_point(spine_step: u64, seg: TextSeg, at: u64) -> str {
     let local = at - seg.at
     let shown: u64 = 0
     let written: u64 = 0
@@ -526,28 +1170,119 @@ pub fn seg_point(chapter: u64, seg: TextSeg, at: u64) -> str {
 // a block boundary added belongs to the text before it; a beginning
 // there belongs to the text after it.
 pub fn cfi_point_at(
-    chapter: u64, text: ChapterText, at: u64, is_end: bool,
+    spine_step: u64, text: ChapterText, at: u64, is_end: bool,
 ) -> str {
-    let spine_step = (chapter + 1) * 2
     if text.segs.len() == 0 {
-        return "epubcfi(/6/$spine_step!/4)"
+        let root = text.root_path.clone()
+        return "epubcfi(/6/$spine_step!$root)"
     }
     for i in 0..text.segs.len() {
         let seg = text.segs[i]
         if at < seg.at {
             if is_end && i > 0 {
                 let prev = text.segs[i - 1]
-                return seg_point(chapter, prev, prev.at + prev.len)
+                return seg_point(spine_step, prev, prev.at + prev.len)
             }
-            return seg_point(chapter, seg, seg.at)
+            return seg_point(spine_step, seg, seg.at)
         }
         if at < seg.at + seg.len {
-            return seg_point(chapter, seg, at)
+            return seg_point(spine_step, seg, at)
         }
         if at == seg.at + seg.len && is_end {
-            return seg_point(chapter, seg, at)
+            return seg_point(spine_step, seg, at)
         }
     }
     let last = text.segs[text.segs.len() - 1]
-    seg_point(chapter, last, last.at + last.len)
+    seg_point(spine_step, last, last.at + last.len)
+}
+
+// One byte of windows-1252, the encoding older books mean
+// when they say ISO-8859-1: the printable characters hiding
+// in the control range are the ones that show up in prose.
+priv fn cp1252(b: u8) -> u32 {
+    match b {
+        128 => 8364, 130 => 8218, 131 => 402, 132 => 8222,
+        133 => 8230, 134 => 8224, 135 => 8225, 136 => 710,
+        137 => 8240, 138 => 352, 139 => 8249, 140 => 338,
+        142 => 381, 145 => 8216, 146 => 8217, 147 => 8220,
+        148 => 8221, 149 => 8226, 150 => 8211, 151 => 8212,
+        152 => 732, 153 => 8482, 154 => 353, 155 => 8250,
+        156 => 339, 158 => 382, 159 => 376,
+        _ => b.to_u32(),
+    }
+}
+
+priv fn utf16_text(data: [u8], from: u64, little: bool) -> str {
+    let out = ""
+    let at = from
+    loop {
+        if at + 1 >= data.len() {
+            break
+        }
+        let unit = if little {
+            data[at].to_u64() + data[at + 1].to_u64() * 256
+        } else {
+            data[at].to_u64() * 256 + data[at + 1].to_u64()
+        }
+        at += 2
+        if unit >= 55296 && unit <= 56319
+            && at + 1 < data.len() {
+            let low = if little {
+                data[at].to_u64() + data[at + 1].to_u64() * 256
+            } else {
+                data[at].to_u64() * 256 + data[at + 1].to_u64()
+            }
+            if low >= 56320 && low <= 57343 {
+                at += 2
+                let cp = 65536 + (unit - 55296) * 1024
+                    + (low - 56320)
+                out.push(std.text.from_scalar(cp.to_u32()))
+                continue
+            }
+        }
+        if unit == 0 || (unit >= 55296 && unit <= 57343) {
+            continue
+        }
+        out.push(std.text.from_scalar(unit.to_u32()))
+    }
+    out
+}
+
+// A file's words, whatever encoding the book kept them in:
+// UTF-8 as written, UTF-16 by its byte order mark (or the
+// NUL pattern of its first tag), and anything else as
+// windows-1252, so an older book reads instead of blanking.
+pub fn text_of_bytes(data: [u8]) -> str {
+    if data.len() >= 3 && data[0] == 239 && data[1] == 187
+        && data[2] == 191 {
+        return std.text.from_utf8_lossy(data[3..data.len()])
+    }
+    if data.len() >= 2 && data[0] == 255 && data[1] == 254 {
+        return utf16_text(data, 2, true)
+    }
+    if data.len() >= 2 && data[0] == 254 && data[1] == 255 {
+        return utf16_text(data, 2, false)
+    }
+    if data.len() >= 4 && data[0] == 60 && data[1] == 0
+        && data[2] != 0 && data[3] == 0 {
+        return utf16_text(data, 0, true)
+    }
+    if data.len() >= 4 && data[0] == 0 && data[1] == 60
+        && data[2] == 0 && data[3] != 0 {
+        return utf16_text(data, 0, false)
+    }
+    let plain = (try std.text.from_utf8_slice(data)).ok()
+    if plain is .Some(text) {
+        return text
+    }
+    let out = ""
+    for b in data {
+        if b < 128 {
+            let one: Vec<u8> = [b]
+            out.push(std.text.from_utf8_lossy(one.view_of()))
+        } else {
+            out.push(std.text.from_scalar(cp1252(b)))
+        }
+    }
+    out
 }

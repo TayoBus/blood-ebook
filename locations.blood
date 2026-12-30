@@ -107,7 +107,7 @@ priv fn cfi_at_char(
             }
             let at = byte_at_char(texts[c].display, local)
             let is_end = local >= counts[c]
-            return (c, epub.internal.cfi_point_at(c, texts[c], at, is_end))
+            return (c, epub.internal.cfi_point_at((c + 1) * 2, texts[c], at, is_end))
         }
         before += counts[c]
     }

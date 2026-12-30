@@ -55,7 +55,7 @@ test "a passage across inline elements keeps its ends" {
         "<package><metadata><dc:title>Inline</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
     let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
-        "<html><body><p>Hello <em id=\"x\">brave</em> new world, brave new world.</p></body></html>",
+        "<html><head><title>x</title></head><body><p>Hello <em id=\"x\">brave</em> new world, brave new world.</p></body></html>",
         .Deflated)
     let bytes = archive.to_bytes()
     let reply = in_book(bytes, "brave new", 100)

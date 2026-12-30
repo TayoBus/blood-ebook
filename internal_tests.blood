@@ -5,3 +5,101 @@ test "path resolving" {
     assert resolve("EPUB/text", "../media/a%20b.jpg") == "EPUB/media/a b.jpg"
     assert resolve("", "content.opf") == "content.opf"
 }
+
+test "cdata and named entities read as written" {
+    let events = parse_xml(
+        "<p><![CDATA[a &lt; b &amp; c]]> &nbsp;&mdash; &rsquo; &#8212; &amp;nbsp;</p>")
+    let text = ""
+    for ev in events {
+        if ev.kind == 3 {
+            text.push(ev.text)
+        }
+    }
+    // CDATA is literal: its &lt; stays four characters. Outside
+    // it, the XHTML names decode, and an escaped &nbsp; stays
+    // the word it was written as.
+    assert text.contains("a &lt; b &amp; c")
+    let nbsp = std.text.from_scalar(160)
+    let mdash = std.text.from_scalar(8212)
+    let rsquo = std.text.from_scalar(8217)
+    assert text.contains("$nbsp$mdash $rsquo $mdash &nbsp;")
+    let shown = chapter_text(
+        "<html><head><title>x</title></head><body><p>one&nbsp;two &mdash; three</p></body></html>")
+    assert shown.display.contains("one two")
+    assert count_words(shown.display) == 4
+}
+
+test "percent decoding leaves what is not a percent code" {
+    assert percent_decode("100%zz sure") == "100%zz sure"
+    assert percent_decode("50%2") == "50%2"
+    assert percent_decode("a%20b") == "a b"
+    // An encoded slash is part of a name, not a step into a
+    // folder, and encoded dots cannot climb out of one.
+    assert resolve("EPUB", "a%2Fb.xhtml") == "EPUB/a%2Fb.xhtml"
+    assert resolve("EPUB/text", "%2e%2e%2fsecret.xhtml")
+        != "EPUB/secret.xhtml"
+    assert resolve("EPUB/text", "../ch1.xhtml") == "EPUB/ch1.xhtml"
+    assert resolve("", "/EPUB/content.opf") == "EPUB/content.opf"
+    assert resolve("", "./EPUB/content.opf") == "EPUB/content.opf"
+    assert resolve("", "EPUB/my%20book.opf") == "EPUB/my book.opf"
+}
+
+test "property lists split on any whitespace" {
+    assert has_prop("nav\tcover-image", "cover-image")
+    assert has_prop("toc\nlandmarks", "landmarks")
+    assert has_prop("  toc  ", "toc")
+    assert !has_prop("tocx", "toc")
+    assert first_token("\tbodymatter cover") == "bodymatter"
+    assert first_token("\n  index") == "index"
+}
+
+test "stripping tags keeps a stray less-than" {
+    assert clean_text("1 < 2 and <b>bold</b> 3 > 2")
+        == "1 < 2 and bold 3 > 2"
+    assert clean_text("<p>A <i>warm</i> story.</p>") == "A warm story."
+    assert clean_text("Tom <3 Jerry") == "Tom <3 Jerry"
+}
+
+test "chapter text steps where the body really is" {
+    // No head: the body is the first element child, step /2.
+    let no_head = chapter_text(
+        "<html><body><p>Hello there</p></body></html>")
+    assert no_head.segs.len() == 1
+    assert no_head.segs[0].path == "/2/2/1"
+    let with_head = chapter_text(
+        "<html><head><title>x</title></head><body><p>Hello</p></body></html>")
+    assert with_head.segs[0].path == "/4/2/1"
+    // An SVG spine item: the words sit under the svg root.
+    let svg = chapter_text(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>Drawn words</text></svg>")
+    assert svg.display == "Drawn words"
+    assert svg.segs[0].path == "/2/2/1"
+}
+
+test "void tags and shouting tags do not swallow the chapter" {
+    let shown = chapter_text(
+        "<html><head><title>x</title></head><body><p>one<img src=\"a.png\">two<br>three<hr>four</p><p>five</p></body></html>")
+    assert shown.display == "onetwo three four five"
+    // The second paragraph is still the body's second child.
+    assert shown.segs[shown.segs.len() - 1].path == "/4/4/1"
+    let hidden = chapter_text(
+        "<html><body><noscript><img src=\"a.png\">secret words</noscript><p>shown words</p><SCRIPT>var secret = 1;</SCRIPT><STYLE>.x {}</STYLE><p>after words</p></body></html>")
+    assert hidden.display == "shown words after words"
+    assert count_words(hidden.display) == 4
+}
+
+test "bytes that are not utf8 still read as words" {
+    // An older book in Latin-1: café with a single byte é.
+    let latin: Vec<u8> = [99, 97, 102, 233, 32, 147, 104, 105, 148]
+    let shown = text_of_bytes(latin.view_of())
+    assert shown.contains("café")
+    assert shown.contains(std.text.from_scalar(8220))
+    // UTF-16 with its byte order mark, either way round.
+    let le: Vec<u8> = [255, 254, 99, 0, 97, 0, 102, 0, 233, 0]
+    assert text_of_bytes(le.view_of()) == "café"
+    let be: Vec<u8> = [254, 255, 0, 99, 0, 97, 0, 102, 0, 233]
+    assert text_of_bytes(be.view_of()) == "café"
+    let bom: Vec<u8> = [239, 187, 191, 104, 105]
+    assert text_of_bytes(bom.view_of()) == "hi"
+    assert text_of_bytes(std.bytes.of_str("plain").view_of()) == "plain"
+}

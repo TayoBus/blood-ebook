@@ -20,7 +20,7 @@ pub fn small_book_bytes() -> Vec<u8> {
         "<html><head><title>x</title></head><body id=\"top\"><p>The café opens early.</p><p>Later, the cafe closes.</p></body></html>",
         .Deflated)
     let _ = add_entry(mut archive, "EPUB/ch2.xhtml",
-        "<html><body><p id=\"again\">Another CAFÉ entirely, with more words here.</p></body></html>",
+        "<html><head><title>x</title></head><body><p id=\"again\">Another CAFÉ entirely, with more words here.</p></body></html>",
         .Deflated)
     archive.to_bytes()
 }

@@ -312,8 +312,8 @@ priv fn para_at(paras: Vec<epub.internal.ParaMark>, at: u64) -> u64 {
 priv fn cfi_range_at(
     chapter: u64, text: epub.internal.ChapterText, from: u64, to: u64,
 ) -> str {
-    let start = epub.cfi.parse(epub.internal.cfi_point_at(chapter, text, from, false))
-    let end = epub.cfi.parse(epub.internal.cfi_point_at(chapter, text, to, true))
+    let start = epub.cfi.parse(epub.internal.cfi_point_at((chapter + 1) * 2, text, from, false))
+    let end = epub.cfi.parse(epub.internal.cfi_point_at((chapter + 1) * 2, text, to, true))
     if !start.ok || !end.ok {
         return ""
     }
@@ -360,7 +360,7 @@ pub fn in_book(data: [u8], query: str, limit: u64) -> Reply {
                 r#match: epub.internal.char_slice(text.display, from, to),
                 after: context_after(text.display, to),
                 para: para_at(text.paras, from),
-                cfi: epub.internal.cfi_point_at(c, text, from, false),
+                cfi: epub.internal.cfi_point_at((c + 1) * 2, text, from, false),
                 cfi_range: cfi_range_at(c, text, from, to),
             })
         }
@@ -415,7 +415,7 @@ pub fn anchor(
             occurrence: chosen,
             occurrences: hits.len(),
             para: para_at(text.paras, from),
-            cfi: epub.internal.cfi_point_at(chapter_index, text, from, false),
+            cfi: epub.internal.cfi_point_at((chapter_index + 1) * 2, text, from, false),
             cfi_range: cfi_range_at(chapter_index, text, from, to),
             before: context_before(text.display, from),
             after: context_after(text.display, to),
