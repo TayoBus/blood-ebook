@@ -50,18 +50,23 @@ priv fn location_step() -> u64 {
     1500
 }
 
-priv fn book_texts(book: epub.book.Book) -> (Vec<epub.internal.ChapterText>, Vec<u64>, u64) {
+priv fn book_texts(book: epub.book.Book) -> (Vec<epub.internal.ChapterText>, Vec<u64>, Vec<u64>, u64) {
     let texts: Vec<epub.internal.ChapterText> = []
     let counts: Vec<u64> = []
+    // Each chapter's spine step, which parts ways with its
+    // place in the list where a spine file is missing.
+    let steps: Vec<u64> = []
     let total: u64 = 0
     for c in 0..book.chapters.len() {
         let text = epub.internal.chapter_text(book.chapters[c].html)
         let chars = std.text.char_count(text.display)
         counts.push(chars)
+        steps.push(epub.internal.spine_step_of(
+            book.chapters[c].cfi, (c + 1) * 2))
         total += chars
         texts.push(text)
     }
-    (texts, counts, total)
+    (texts, counts, steps, total)
 }
 
 priv fn percent_bp_of(chars: u64, total: u64) -> u64 {
@@ -94,20 +99,24 @@ priv fn byte_at_char(display: str, want: u64) -> u64 {
 // that ends one chapter and starts the next belongs to the next,
 // except at the very end of the book.
 priv fn cfi_at_char(
-    texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>, target: u64,
+    texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>,
+    steps: Vec<u64>, target: u64,
 ) -> (u64, str) {
     let before: u64 = 0
     for c in 0..texts.len() {
         let last = c + 1 == texts.len()
-        if target < before + counts[c] || last {
+        // The start of the book is its first chapter, even when
+        // no chapter holds any words to count.
+        if target == 0 || target < before + counts[c] || last {
             let local = if target > before + counts[c] {
                 counts[c]
             } else {
                 target - before
             }
             let at = byte_at_char(texts[c].display, local)
-            let is_end = local >= counts[c]
-            return (c, epub.internal.cfi_point_at((c + 1) * 2, texts[c], at, is_end))
+            let is_end = local >= counts[c] && target > 0
+            return (c, epub.internal.cfi_point_at(
+                steps[c], texts[c], at, is_end))
         }
         before += counts[c]
     }
@@ -126,14 +135,15 @@ pub fn list(data: [u8]) -> Reply {
     let gathered = book_texts(book)
     let texts = gathered.0
     let counts = gathered.1
-    let total = gathered.2
+    let steps = gathered.2
+    let total = gathered.3
     let locations: Vec<Location> = []
     let target: u64 = 0
     loop {
         if target >= total {
             break
         }
-        let place = cfi_at_char(texts, counts, target)
+        let place = cfi_at_char(texts, counts, steps, target)
         locations.push(Location {
             cfi: place.1,
             chapter: place.0,
@@ -144,7 +154,7 @@ pub fn list(data: [u8]) -> Reply {
     }
     // The end of the book is always a place of its own, at 100%;
     // a book with no shown text still has its one starting place.
-    let end = cfi_at_char(texts, counts, total)
+    let end = cfi_at_char(texts, counts, steps, total)
     locations.push(Location {
         cfi: end.1,
         chapter: end.0,
@@ -188,7 +198,8 @@ priv fn seg_shown_at(seg: epub.internal.TextSeg, offset: u64) -> u64 {
 // How many characters of the whole book come before a named
 // place, or nothing when the name does not belong to this book.
 priv fn chars_at_cfi(
-    texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>, name: str,
+    texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>,
+    steps: Vec<u64>, name: str,
 ) -> (bool, u64, u64) {
     let found = epub.cfi.parse(name)
     if !found.ok || found.start.steps.len() < 2
@@ -197,9 +208,28 @@ priv fn chars_at_cfi(
         || found.start.steps[1].index < 2 {
         return (false, 0, 0)
     }
-    let chapter = found.start.steps[1].index / 2 - 1
-    if chapter >= texts.len() {
+    // The spine step must be a chapter this book actually has,
+    // and the path must step into it: /6/2/4 without the !
+    // names a place in the package file, not in a chapter.
+    let chapter: u64 = 0
+    let known = false
+    for c in 0..steps.len() {
+        if steps[c] == found.start.steps[1].index {
+            chapter = c
+            known = true
+        }
+    }
+    if !known {
         return (false, 0, 0)
+    }
+    if found.start.steps.len() > 2
+        && !found.start.steps[2].indirect {
+        return (false, 0, 0)
+    }
+    for i in 3..found.start.steps.len() {
+        if found.start.steps[i].indirect {
+            return (false, 0, 0)
+        }
     }
     let before: u64 = 0
     for c in 0..chapter {
@@ -219,25 +249,46 @@ priv fn chars_at_cfi(
         }
     }
     let text = texts[chapter]
+    let bare = epub.cfi.strip_assertions(path)
+    if text.html_root && bare.len() >= 2
+        && (bare.starts_with("/2/") || bare.starts_with("/4/")
+            || bare == "/2" || bare == "/4") {
+        // The body by its other name: /4 where a head was
+        // implied, /2 where none was written.
+        let root = text.root_path.clone()
+        bare = "$root${bare[2..bare.len()]}"
+    }
     let last = found.start.steps[found.start.steps.len() - 1]
     if last.index % 2 == 0 {
-        // An element: its first shown words, or the chapter's end
-        // when it holds none. The body itself is the start.
-        if path == "/4" || epub.cfi.strip_assertions(path) == "/4" {
+        // An element: it must be one the chapter holds. Its
+        // place is its first shown words, or where it sits
+        // when it holds none, like a picture.
+        if bare == text.root_path {
             return (true, chapter, before)
         }
-        let bare = epub.cfi.strip_assertions(path)
+        let mark_at: u64 = 0
+        let held = false
+        for mark in text.elements {
+            if epub.cfi.strip_assertions(mark.path) == bare {
+                mark_at = mark.at
+                held = true
+            }
+        }
+        if !held {
+            return (false, 0, 0)
+        }
         let prefix = "$bare/"
         for seg in text.segs {
             if epub.cfi.strip_assertions(seg.path).starts_with(prefix) {
-                let local = std.text.char_count(epub.internal.char_slice(
-                    text.display, 0, seg.at))
+                let local = std.text.char_count(
+                    epub.internal.char_slice(text.display, 0, seg.at))
                 return (true, chapter, before + local)
             }
         }
-        return (true, chapter, before + counts[chapter])
+        let local = std.text.char_count(
+            epub.internal.char_slice(text.display, 0, mark_at))
+        return (true, chapter, before + local)
     }
-    let bare = epub.cfi.strip_assertions(path)
     let offset = if found.start.has_offset {
         found.start.offset
     } else {
@@ -251,19 +302,16 @@ priv fn chars_at_cfi(
             continue
         }
         let span = epub.internal.utf16_len(seg.raw)
-        if offset >= seg.base && offset < seg.base + span {
+        if offset >= seg.base && offset <= seg.base + span {
             chosen = i
             have = true
-            break
-        }
-        if offset >= seg.base {
-            // Past this run; a later run of the same text step may
-            // still hold it, so keep the nearest one seen.
-            chosen = i
-            have = true
+            if offset < seg.base + span {
+                break
+            }
         }
     }
     if !have {
+        // No such text step, or the offset runs past its words.
         return (false, 0, 0)
     }
     let seg = text.segs[chosen]
@@ -287,9 +335,10 @@ pub fn locate(data: [u8], percent_bp: u64, name: str) -> LocateReply {
     let gathered = book_texts(book)
     let texts = gathered.0
     let counts = gathered.1
-    let total = gathered.2
+    let steps = gathered.2
+    let total = gathered.3
     if !name.is_empty() {
-        let found = chars_at_cfi(texts, counts, name)
+        let found = chars_at_cfi(texts, counts, steps, name)
         if !found.0 {
             return LocateReply {
                 ok: false, error: "cfi", cfi: "", chapter: 0,
@@ -303,7 +352,7 @@ pub fn locate(data: [u8], percent_bp: u64, name: str) -> LocateReply {
         }
     }
     let target = chars_at_percent(percent_bp, total)
-    let place = cfi_at_char(texts, counts, target)
+    let place = cfi_at_char(texts, counts, steps, target)
     LocateReply {
         ok: true, error: "", cfi: place.1, chapter: place.0,
         chars: target, total_chars: total,

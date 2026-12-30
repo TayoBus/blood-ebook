@@ -85,3 +85,64 @@ test "a percent finds its place, and the place its percent" {
     assert !locate(bytes, 0, "not a place").ok
     assert !locate(bytes, 0, "epubcfi(/6/2!/4/9/1:0)").ok
 }
+
+priv fn gap_book_bytes() -> Vec<u8> {
+    let archive = zip.Archive.new()
+    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Gaps</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c3\" href=\"ch3.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"gone\"/><itemref idref=\"c3\"/></spine></package>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><head><title>x</title></head><body><p>First words here</p><img src=\"a.png\"/></body></html>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch3.xhtml",
+        "<html><head><title>x</title></head><body><p>Third words here</p></body></html>",
+        .Deflated)
+    archive.to_bytes()
+}
+
+test "a place that is not in the book is refused" {
+    let bytes = gap_book_bytes()
+    // The third spine place is the second chapter in the list.
+    let third = locate(bytes, 0, "epubcfi(/6/6!/4)")
+    assert third.ok && third.chapter == 1 && third.percent_bp > 4000
+    let start = locate(bytes, 0, "")
+    assert start.cfi.starts_with("epubcfi(/6/2!")
+    let end = locate(bytes, 10000, "")
+    assert end.chapter == 1 && end.cfi.starts_with("epubcfi(/6/6!")
+    // Places the chapter does not hold, however well formed.
+    assert !locate(bytes, 0, "epubcfi(/6/2!/4/999999)").ok
+    assert !locate(bytes, 0, "epubcfi(/6/2/4/2/1:0)").ok
+    assert !locate(bytes, 0, "epubcfi(/6/2!/4/2/1:999999)").ok
+    assert !locate(bytes, 0, "epubcfi(/6/2!/4/2/99:0)").ok
+    assert !locate(bytes, 0, "epubcfi(/6/4!/4)").ok
+    // The picture is a place, even though it holds no words.
+    let picture = locate(bytes, 0, "epubcfi(/6/2!/4/4)")
+    assert picture.ok && picture.chapter == 0
+}
+
+test "a book of pictures starts at its first page" {
+    let archive = zip.Archive.new()
+    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Pictures</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c2\" href=\"ch2.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c3\" href=\"ch3.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"c2\"/><itemref idref=\"c3\"/></spine></package>",
+        .Deflated)
+    for n in 1..4 {
+        let page = "<html><head><title>x</title></head><body><img src=\"p$n.png\"/></body></html>"
+        let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch$n.xhtml", page, .Deflated)
+    }
+    let bytes = archive.to_bytes()
+    let reply = list(bytes)
+    assert reply.ok && reply.total_chars == 0
+    assert reply.locations.len() == 1
+    assert reply.locations[0].chapter == 0
+    assert reply.locations[0].percent_bp == 0
+    let start = locate(bytes, 0, "")
+    assert start.ok && start.chapter == 0
+}

@@ -93,3 +93,40 @@ test "a caret before a wide character is refused, not a crash" {
     assert strip_assertions("/6/2[a^é]/4") == "/6/2/4"
     assert strip_assertions("/6/2[café]/4") == "/6/2/4"
 }
+
+test "a text assertion may name the words around the place" {
+    // The specification's own spellings: the words before and
+    // after, and a side bias saying which side the place
+    // belongs to.
+    let both = parse("epubcfi(/6/2!/4/2/1:4[the ,cat])")
+    assert both.ok
+    assert text(both) == "epubcfi(/6/2!/4/2/1:4[the ,cat])"
+    let bias = parse("epubcfi(/6/2!/4/2/1:4[;s=b])")
+    assert bias.ok
+    assert text(bias) == "epubcfi(/6/2!/4/2/1:4[;s=b])"
+    let full = parse("epubcfi(/6/2!/4/2/1:4[before,after;s=a])")
+    assert full.ok
+    assert text(full) == "epubcfi(/6/2!/4/2/1:4[before,after;s=a])"
+    let after_only = parse("epubcfi(/6/2!/4/2/1:4[,after])")
+    assert after_only.ok
+    assert text(after_only) == "epubcfi(/6/2!/4/2/1:4[,after])"
+    // An escaped comma is a word character, not the separator.
+    let escaped = parse("epubcfi(/6/2!/4/2/1:4[a^,b,c])")
+    assert escaped.ok
+    assert text(escaped) == "epubcfi(/6/2!/4/2/1:4[a^,b,c])"
+    // In a range, the commas inside assertions are not the
+    // range's own commas.
+    let range = parse("epubcfi(/6/2!/4/2/1,:4[the ,cat],:8[;s=b])")
+    assert range.ok && range.is_range
+    assert text(range)
+        == "epubcfi(/6/2!/4/2/1,:4[the ,cat],:8[;s=b])"
+}
+
+test "nothing sits inside a text step" {
+    assert !parse("epubcfi(/6/2!/4/2/1/2)").ok
+    assert !parse("epubcfi(/6/2!/4/2/1/2:0)").ok
+    assert !parse("epubcfi(/6/2!/4/2/1!/2)").ok
+    assert !parse("epubcfi(/6/2!/4/2/1,/2,:4)").ok
+    assert parse("epubcfi(/6/2!/4/2/1,:4,:8)").ok
+    assert parse("epubcfi(/6/2!/4/2,/1:0,/3:4)").ok
+}

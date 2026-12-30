@@ -780,6 +780,11 @@ pub struct ChapterText {
     // first element there is.
     pub root_path: str,
     pub elements: Vec<ElementMark>,
+    // Whether the root is a body (written or implied) rather
+    // than an SVG or MathML root. Other reading systems name
+    // the body /4 whether a head was written or not, so a
+    // place name may say either step for it.
+    pub html_root: bool,
 }
 
 pub fn is_block(name: str) -> bool {
@@ -900,10 +905,18 @@ priv fn stack_path(
 pub fn chapter_text(html: str) -> ChapterText {
     let events = parse_xml(html)
     let has_body = false
+    let html_root = true
+    let seen_element = false
     for ev in events {
         let name = lower_ascii(ev.name)
         if name == "body" {
             has_body = true
+        }
+        if !seen_element && (ev.kind == 0 || ev.kind == 2) {
+            seen_element = true
+            if name == "svg" || name == "math" {
+                html_root = false
+            }
         }
     }
     let display = ""
@@ -1100,7 +1113,7 @@ pub fn chapter_text(html: str) -> ChapterText {
     }
     ChapterText {
         display: display.trim().clone(), paras, segs,
-        root_path, elements,
+        root_path, elements, html_root,
     }
 }
 
