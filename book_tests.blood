@@ -441,30 +441,44 @@ test "raw_entry reads chapter text and binary resources directly" {
     let bytes = archive.to_bytes()
 
     let ch_expected = chapter_at(bytes, 0)
-    let ch_raw = raw_entry(bytes, "EPUB/ch1.xhtml", "chapter", "", "")
+    let ch_raw = raw_entry(bytes, RawEntryRequest {
+        path: "EPUB/ch1.xhtml", kind: "chapter", media_type: "", scheme: "", identifier: "",
+    })
     assert ch_raw.ok
     assert ch_raw.error.is_empty()
     assert ch_raw.text == ch_expected.chapter.html
     assert ch_raw.text.contains("café")
 
     let res_expected = resource_at(bytes, "EPUB/pic.png")
-    let res_raw = raw_entry(bytes, "EPUB/pic.png", "resource", "", "")
+    let res_raw = raw_entry(bytes, RawEntryRequest {
+        path: "EPUB/pic.png", kind: "resource", media_type: "", scheme: "", identifier: "",
+    })
     assert res_raw.ok
     assert res_raw.size == res_expected.resource.size
     assert res_raw.data == res_expected.resource.data
 
-    let missing = raw_entry(bytes, "EPUB/missing.xhtml", "chapter", "", "")
+    let missing = raw_entry(bytes, RawEntryRequest {
+        path: "EPUB/missing.xhtml", kind: "chapter", media_type: "", scheme: "", identifier: "",
+    })
     assert !missing.ok && missing.error == "not_found"
-    let missing_res = raw_entry(bytes, "EPUB/missing.png", "resource", "", "")
+    let missing_res = raw_entry(bytes, RawEntryRequest {
+        path: "EPUB/missing.png", kind: "resource", media_type: "", scheme: "", identifier: "",
+    })
     assert !missing_res.ok && missing_res.error == "not_found"
-    let bad_kind = raw_entry(bytes, "EPUB/pic.png", "other", "", "")
+    let bad_kind = raw_entry(bytes, RawEntryRequest {
+        path: "EPUB/pic.png", kind: "other", media_type: "", scheme: "", identifier: "",
+    })
     assert !bad_kind.ok && bad_kind.error == "unknown_kind"
-    let bad_zip = raw_entry(std.bytes.of_str("not a zip").view_of(), "EPUB/pic.png", "resource", "", "")
+    let bad_zip = raw_entry(std.bytes.of_str("not a zip").view_of(), RawEntryRequest {
+        path: "EPUB/pic.png", kind: "resource", media_type: "", scheme: "", identifier: "",
+    })
     assert !bad_zip.ok && bad_zip.error == "not_a_book"
 
     // CSS cap (16 MiB) is enforced on raw_entry just like resource_at.
     let fat_css = book_with_parts(0, 0, "s", "style.css", "text/css", 17000)
-    let css_refused = raw_entry(fat_css.to_bytes(), "EPUB/style.css", "resource", "", "")
+    let css_refused = raw_entry(fat_css.to_bytes(), RawEntryRequest {
+        path: "EPUB/style.css", kind: "resource", media_type: "", scheme: "", identifier: "",
+    })
     assert !css_refused.ok && css_refused.error == "not_found"
 }
 
@@ -503,12 +517,122 @@ test "raw_entry unscrambles idpf and adobe fonts using open_index metadata" {
         assert index.scrambled[0].path == "EPUB/font.woff2"
         assert index.scrambled[0].scheme == pair.1
 
-        let raw = raw_entry(
-            bytes, index.scrambled[0].path, "resource",
-            index.scrambled[0].scheme, index.identifier)
+        let raw = raw_entry(bytes, RawEntryRequest {
+            path: index.scrambled[0].path.clone(),
+            kind: "resource",
+            media_type: "",
+            scheme: index.scrambled[0].scheme.clone(),
+            identifier: index.identifier.clone(),
+        })
         assert raw.ok
         assert raw.size == font.len()
         assert raw.data == want
     }
+}
+
+test "cbz opens with natural page ordering and skips macOS junk" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "page10.png", "p10", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "__MACOSX/._page1.png", "junk", .Stored)
+    assert epub.testsupport.add_entry(mut archive, ".hidden.jpg", "hidden", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "notes/readme.txt", "readme", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "page2.png", "p2", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "page1.png", "p1", .Stored)
+    let book = open(archive.to_bytes())
+    assert book.ok
+    assert book.layout == "fixed"
+    assert book.direction == "ltr"
+    assert book.title == "Comic"
+    assert book.cover == "page1.png"
+    assert book.chapters.len() == 3
+    assert book.resources.len() == 3
+    assert book.resources[0].path == "page1.png"
+    assert book.resources[1].path == "page2.png"
+    assert book.resources[2].path == "page10.png"
+    assert book.chapters[0].href == "cbz-page-0001.xhtml"
+    assert book.chapters[0].title == "Page 1"
+    assert book.chapters[0].cfi == "epubcfi(/6/2!/4)"
+    assert book.chapters[2].cfi == "epubcfi(/6/6!/4)"
+    assert book.chapters[1].html.contains("src=\"page2.png\"")
+}
+
+test "cbz reads ComicInfo.xml metadata and rtl manga direction" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "Vol1/002.jpg", "two", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "Vol1/001.jpg", "one", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "Vol1/ComicInfo.xml",
+        "<ComicInfo><Title>Akira</Title><Writer>Katsuhiro Otomo</Writer><Summary>Neo-Tokyo.</Summary><Publisher>Kodansha</Publisher><LanguageISO>ja</LanguageISO><Manga>YesAndRightToLeft</Manga></ComicInfo>",
+        .Deflated)
+    let book = open_index(archive.to_bytes())
+    assert book.ok
+    assert book.title == "Akira"
+    assert book.author == "Katsuhiro Otomo"
+    assert book.description == "Neo-Tokyo."
+    assert book.publisher == "Kodansha"
+    assert book.language == "ja"
+    assert book.direction == "rtl"
+    assert book.cover == "Vol1/001.jpg"
+    assert book.chapters.len() == 2
+
+    // Fallback title to shared folder when no ComicInfo.xml
+    let archive2 = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive2, "My Manga/ch2/p1.webp", "a", .Stored)
+    assert epub.testsupport.add_entry(mut archive2, "My Manga/ch10/p1.webp", "b", .Stored)
+    let book2 = open_index(archive2.to_bytes())
+    assert book2.ok
+    assert book2.title == "My Manga"
+    assert book2.resources[0].path == "My Manga/ch2/p1.webp"
+    assert book2.resources[1].path == "My Manga/ch10/p1.webp"
+}
+
+test "cbz works with open_index, chapter_at, resource_at, raw_entry, locations, and search" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "p1?a#b&\"c\".png", "img1bytes", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "p2.jpg", "img2bytes", .Deflated)
+    let bytes = archive.to_bytes()
+
+    let index = open_index(bytes)
+    assert index.ok
+    assert index.chapters.len() == 2
+    assert !index.chapters[0].html.is_empty()
+    assert index.chapters[0].html.contains("p1%3Fa%23b&amp;&quot;c&quot;.png")
+    assert index.resources.len() == 2
+    assert index.resources[0].data.is_empty()
+    assert index.resources[0].size == 9
+    assert index.resources[1].size == 9
+
+    let ch = chapter_at(bytes, 1)
+    assert ch.ok
+    assert ch.chapter.href == "cbz-page-0002.xhtml"
+    assert ch.chapter.html.contains("src=\"p2.jpg\"")
+    assert !chapter_at(bytes, 5).ok
+
+    let res = resource_at(bytes, "p2.jpg")
+    assert res.ok
+    assert res.resource.media_type == "image/jpeg"
+    assert res.resource.size == 9
+    assert !resource_at(bytes, "missing.jpg").ok
+
+    let raw = raw_entry(bytes, RawEntryRequest {
+        path: "p2.jpg", kind: "resource", media_type: "image/jpeg", scheme: "", identifier: "",
+    })
+    assert raw.ok
+    assert raw.size == 9
+    assert raw.data == res.resource.data
+
+    let locs = epub.locations.list(bytes)
+    assert locs.ok && locs.total_chars == 0 && locs.locations.len() == 1
+    let loc = epub.locations.locate(bytes, 5000, "")
+    assert loc.ok && loc.chapter == 0
+    let found = epub.search.in_book(bytes, "test", 10)
+    assert found.ok && found.total == 0
+}
+
+test "plain zip without container.xml or images still returns not_a_book" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "notes.txt", "just plain text", .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "ComicInfo.xml", "<ComicInfo><Title>No Images</Title></ComicInfo>", .Deflated)
+    let book = open(archive.to_bytes())
+    assert !book.ok && book.error == "not_a_book"
 }
 

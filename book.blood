@@ -891,25 +891,11 @@ pub struct RawEntryRequest {
 /// Read one already-known ZIP entry directly without re-parsing
 /// container, package metadata, contents, or encryption XML.
 /// For `kind == "chapter"`, decodes text under the 64 MiB chapter cap.
-/// For `kind == "resource"`, reads bytes under `resource_cap`,
-/// unscrambles `"idpf"` or `"adobe"` fonts using `identifier`, and
-/// returns base64 `data` + `size`.
-pub fn raw_entry(
-    data: [u8], path: str, kind: str, scheme: str, identifier: str,
-) -> RawEntryReply {
-    let mt = infer_media_type(path, scheme)
-    raw_entry_with(data, RawEntryRequest {
-        path: path.clone(),
-        kind: kind.clone(),
-        media_type: mt,
-        scheme: scheme.clone(),
-        identifier: identifier.clone(),
-    })
-}
-
-/// Same as `raw_entry`, using an explicit manifest `media_type`
-/// for `resource_cap` when known from `open_index`.
-pub fn raw_entry_with(data: [u8], req: RawEntryRequest) -> RawEntryReply {
+/// For `kind == "resource"`, reads bytes under `resource_cap` (inferring
+/// `media_type` from `req.path` / `req.scheme` when `req.media_type` is
+/// empty), unscrambles `"idpf"` or `"adobe"` fonts using `req.identifier`,
+/// and returns base64 `data` + `size`.
+pub fn raw_entry(data: [u8], req: RawEntryRequest) -> RawEntryReply {
     if req.path.is_empty() {
         return empty_raw_entry("not_found")
     }
@@ -930,7 +916,12 @@ pub fn raw_entry_with(data: [u8], req: RawEntryRequest) -> RawEntryReply {
         }
     }
     if req.kind == "resource" {
-        let cap = resource_cap(req.media_type)
+        let mt = if req.media_type.is_empty() {
+            infer_media_type(req.path, req.scheme)
+        } else {
+            req.media_type.clone()
+        }
+        let cap = resource_cap(mt)
         let bytes = entry_bytes_capped(archive, req.path, cap)
         if bytes.len() == 0 {
             return empty_raw_entry("not_found")
@@ -972,6 +963,515 @@ priv struct Mode {
     words: bool,
 }
 
+priv struct CbzImage {
+    path: str,
+    media_type: str,
+    size: u64,
+}
+
+priv struct ComicInfo {
+    title: str,
+    series: str,
+    number: str,
+    writer: str,
+    penciller: str,
+    summary: str,
+    publisher: str,
+    language: str,
+    manga: str,
+}
+
+priv fn image_media_type(path: str) -> str {
+    let lo = epub.internal.lower_ascii(path.trim())
+    if lo.ends_with(".jpg") || lo.ends_with(".jpeg") {
+        return "image/jpeg"
+    }
+    if lo.ends_with(".png") {
+        return "image/png"
+    }
+    if lo.ends_with(".webp") {
+        return "image/webp"
+    }
+    if lo.ends_with(".gif") {
+        return "image/gif"
+    }
+    if lo.ends_with(".avif") {
+        return "image/avif"
+    }
+    if lo.ends_with(".bmp") {
+        return "image/bmp"
+    }
+    ""
+}
+
+priv fn is_skipped_cbz_path(path: str) -> bool {
+    if path.is_empty() || path.ends_with("/") {
+        return true
+    }
+    if path.starts_with("__MACOSX/") || path.contains("/__MACOSX/") {
+        return true
+    }
+    let parts = path.split("/")
+    let base = parts[parts.len() - 1]
+    base.is_empty() || base.starts_with(".")
+}
+
+priv fn is_comic_info_path(path: str) -> (bool, bool) {
+    if is_skipped_cbz_path(path) {
+        return (false, false)
+    }
+    let parts = path.split("/")
+    if parts.len() == 1 && epub.internal.lower_ascii(parts[0]) == "comicinfo.xml" {
+        return (true, true)
+    }
+    if parts.len() == 2 && !parts[0].is_empty() && !parts[0].starts_with(".")
+        && epub.internal.lower_ascii(parts[1]) == "comicinfo.xml" {
+        return (true, false)
+    }
+    (false, false)
+}
+
+priv fn lower_byte(c: u8) -> u8 {
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+priv fn is_digit_byte(c: u8) -> bool {
+    c >= 48 && c <= 57
+}
+
+priv fn raw_cmp_str(a: str, b: str) -> std.Ordering {
+    let min_len = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..min_len {
+        let ca = a.byte(i)
+        let cb = b.byte(i)
+        if ca < cb {
+            return .Less
+        }
+        if ca > cb {
+            return .Greater
+        }
+    }
+    if a.len() < b.len() {
+        .Less
+    } else if a.len() > b.len() {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+priv fn natural_cmp_seg(a: str, b: str) -> std.Ordering {
+    let ia: u64 = 0
+    let ib: u64 = 0
+    loop {
+        if ia >= a.len() || ib >= b.len() {
+            break
+        }
+        let ca = a.byte(ia)
+        let cb = b.byte(ib)
+        if is_digit_byte(ca) && is_digit_byte(cb) {
+            let ea = ia
+            loop {
+                if ea >= a.len() || !is_digit_byte(a.byte(ea)) {
+                    break
+                }
+                ea += 1
+            }
+            let eb = ib
+            loop {
+                if eb >= b.len() || !is_digit_byte(b.byte(eb)) {
+                    break
+                }
+                eb += 1
+            }
+            let za = ia
+            loop {
+                if za >= ea || a.byte(za) != 48 {
+                    break
+                }
+                za += 1
+            }
+            let zb = ib
+            loop {
+                if zb >= eb || b.byte(zb) != 48 {
+                    break
+                }
+                zb += 1
+            }
+            let la = ea - za
+            let lb = eb - zb
+            if la < lb {
+                return .Less
+            }
+            if la > lb {
+                return .Greater
+            }
+            for k in 0..la {
+                let da = a.byte(za + k)
+                let db = b.byte(zb + k)
+                if da < db {
+                    return .Less
+                }
+                if da > db {
+                    return .Greater
+                }
+            }
+            ia = ea
+            ib = eb
+            continue
+        }
+        let la = lower_byte(ca)
+        let lb = lower_byte(cb)
+        if la < lb {
+            return .Less
+        }
+        if la > lb {
+            return .Greater
+        }
+        ia += 1
+        ib += 1
+    }
+    if ia < a.len() {
+        return .Greater
+    }
+    if ib < b.len() {
+        return .Less
+    }
+    raw_cmp_str(a, b)
+}
+
+priv fn natural_cmp_path(a: str, b: str) -> std.Ordering {
+    let sa = a.split("/")
+    let sb = b.split("/")
+    let min_len = if sa.len() < sb.len() { sa.len() } else { sb.len() }
+    for i in 0..min_len {
+        let ord = natural_cmp_seg(sa[i], sb[i])
+        match ord {
+            .Equal => {},
+            _ => return ord,
+        }
+    }
+    if sa.len() < sb.len() {
+        .Less
+    } else if sa.len() > sb.len() {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+priv fn parse_comic_info(source: str) -> ComicInfo {
+    let info = ComicInfo {
+        title: "", series: "", number: "", writer: "", penciller: "",
+        summary: "", publisher: "", language: "", manga: "",
+    }
+    let stack: Vec<str> = []
+    let cur_field = ""
+    let cur_text = ""
+    for ev in epub.internal.parse_xml(source) {
+        let name = epub.internal.lower_ascii(ev.name)
+        if ev.kind == 0 {
+            let parent = if stack.len() > 0 {
+                stack[stack.len() - 1].clone()
+            } else {
+                ""
+            }
+            stack.push(name.clone())
+            if stack.len() == 2 && parent == "comicinfo"
+                && (name == "title" || name == "series" || name == "number"
+                    || name == "writer" || name == "penciller"
+                    || name == "summary" || name == "publisher"
+                    || name == "languageiso" || name == "manga") {
+                cur_field = name
+                cur_text = ""
+            }
+        } else if ev.kind == 3 {
+            if !cur_field.is_empty() {
+                cur_text.push(ev.text)
+            }
+        } else if ev.kind == 1 {
+            let at = stack.len()
+            let i = stack.len()
+            loop {
+                if i == 0 {
+                    break
+                }
+                i -= 1
+                if stack[i] == name {
+                    at = i
+                    break
+                }
+            }
+            loop {
+                if stack.len() <= at {
+                    break
+                }
+                let _ = (try stack.pop()).ok() ?? ""
+            }
+            if !cur_field.is_empty() && stack.len() < 2 {
+                let val = epub.internal.clean_text(cur_text)
+                if !val.is_empty() {
+                    if cur_field == "title" && info.title.is_empty() {
+                        info.title = val
+                    } else if cur_field == "series" && info.series.is_empty() {
+                        info.series = val
+                    } else if cur_field == "number" && info.number.is_empty() {
+                        info.number = val
+                    } else if cur_field == "writer" && info.writer.is_empty() {
+                        info.writer = val
+                    } else if cur_field == "penciller" && info.penciller.is_empty() {
+                        info.penciller = val
+                    } else if cur_field == "summary" && info.summary.is_empty() {
+                        info.summary = val
+                    } else if cur_field == "publisher" && info.publisher.is_empty() {
+                        info.publisher = val
+                    } else if cur_field == "languageiso" && info.language.is_empty() {
+                        info.language = val
+                    } else if cur_field == "manga" && info.manga.is_empty() {
+                        info.manga = val
+                    }
+                }
+                cur_field = ""
+                cur_text = ""
+            }
+        }
+    }
+    info
+}
+
+priv fn shared_top_folder(images: Vec<CbzImage>) -> str {
+    if images.len() == 0 {
+        return ""
+    }
+    let first = images[0].path
+    let slash = (try first.find("/")).ok() ?? return ""
+    if slash == 0 {
+        return ""
+    }
+    let folder = first[0..slash].clone()
+    let prefix = "$folder/"
+    for img in images {
+        if !img.path.starts_with(prefix) {
+            return ""
+        }
+    }
+    folder
+}
+
+priv fn pad4(n: u64) -> str {
+    if n < 10 {
+        "000$n"
+    } else if n < 100 {
+        "00$n"
+    } else if n < 1000 {
+        "0$n"
+    } else {
+        "$n"
+    }
+}
+
+priv fn encode_cbz_img_src(path: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        if at >= path.len() {
+            break
+        }
+        let d = std.text.decode_char(path, at)
+        if d.c == 37 {
+            out.push("%25")
+        } else if d.c == 63 {
+            out.push("%3F")
+        } else if d.c == 35 {
+            out.push("%23")
+        } else if d.c == 38 {
+            out.push("&amp;")
+        } else if d.c == 34 {
+            out.push("&quot;")
+        } else if d.c == 60 {
+            out.push("&lt;")
+        } else if d.c == 62 {
+            out.push("&gt;")
+        } else {
+            out.push(path[at..at + d.len])
+        }
+        at += d.len
+    }
+    out
+}
+
+priv fn cbz_page_html(page_num: u64, img_path: str) -> str {
+    let src = encode_cbz_img_src(img_path)
+    "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Page $page_num</title><style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;display:flex;align-items:center;justify-content:center}img{max-width:100%;max-height:100%;object-fit:contain;display:block}</style></head><body><img src=\"$src\" alt=\"Page $page_num\"/></body></html>"
+}
+
+priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
+    let images: Vec<CbzImage> = []
+    let comic_info_path = ""
+    let comic_info_root = false
+    for entry in archive.entries() {
+        let path = entry.path
+        if is_skipped_cbz_path(path) {
+            continue
+        }
+        let ci = is_comic_info_path(path)
+        if ci.0 {
+            if comic_info_path.is_empty() || (ci.1 && !comic_info_root) {
+                comic_info_path = path.clone()
+                comic_info_root = ci.1
+            }
+            continue
+        }
+        let mt = image_media_type(path)
+        if !mt.is_empty() {
+            images.push(CbzImage {
+                path: path.clone(),
+                media_type: mt,
+                size: entry.uncompressed_size,
+            })
+        }
+    }
+    if images.len() == 0 {
+        return empty_book("not_a_book")
+    }
+    images.sort_by { a, b => natural_cmp_path(a.path, b.path) }
+
+    let piece = mode.one_chapter || !mode.resource.is_empty()
+    let info = ComicInfo {
+        title: "", series: "", number: "", writer: "", penciller: "",
+        summary: "", publisher: "", language: "", manga: "",
+    }
+    if !piece && !comic_info_path.is_empty() {
+        let ci_text = entry_text_capped(archive, comic_info_path, 1048576)
+        if !ci_text.is_empty() {
+            info = parse_comic_info(ci_text)
+        }
+    }
+
+    let title = if !info.title.is_empty() {
+        info.title.clone()
+    } else if !info.series.is_empty() {
+        if info.number.is_empty() {
+            info.series.clone()
+        } else if info.number.starts_with("#") {
+            "${info.series} ${info.number}"
+        } else {
+            "${info.series} #${info.number}"
+        }
+    } else {
+        let folder = shared_top_folder(images)
+        if folder.is_empty() { "Comic" } else { folder }
+    }
+
+    let author = if !info.writer.is_empty() && !info.penciller.is_empty()
+        && info.writer != info.penciller {
+        "${info.writer}, ${info.penciller}"
+    } else if !info.writer.is_empty() {
+        info.writer.clone()
+    } else {
+        info.penciller.clone()
+    }
+
+    let manga_lo = epub.internal.lower_ascii(info.manga)
+    let direction = if manga_lo == "yes" || manga_lo == "yesandrighttoleft" {
+        "rtl"
+    } else {
+        "ltr"
+    }
+
+    let resources: Vec<Resource> = []
+    let budget: u64 = 268435456
+    for img in images {
+        if !mode.resource.is_empty() {
+            if img.path == mode.resource {
+                let bytes = entry_bytes_capped(
+                    archive, img.path, resource_cap(img.media_type))
+                if bytes.len() > 0 {
+                    resources.push(Resource {
+                        path: img.path.clone(),
+                        media_type: img.media_type.clone(),
+                        data: std.enc.base64_str(bytes.view_of(), .Standard),
+                        size: bytes.len(),
+                    })
+                }
+                break
+            }
+        } else if mode.index {
+            resources.push(Resource {
+                path: img.path.clone(),
+                media_type: img.media_type.clone(),
+                data: "",
+                size: img.size,
+            })
+        } else if mode.resources && budget > 0 {
+            let cap = resource_cap(img.media_type)
+            let limit = if cap < 33554432 { cap } else { 33554432 }
+            let allowed = if limit < budget { limit } else { budget }
+            let bytes = entry_bytes_capped(archive, img.path, allowed)
+            if bytes.len() > 0 && bytes.len() <= allowed {
+                budget -= bytes.len()
+                resources.push(Resource {
+                    path: img.path.clone(),
+                    media_type: img.media_type.clone(),
+                    data: std.enc.base64_str(bytes.view_of(), .Standard),
+                    size: bytes.len(),
+                })
+            }
+        }
+    }
+
+    let chapters: Vec<Chapter> = []
+    if mode.resource.is_empty() {
+        for idx in 0..images.len() {
+            if mode.one_chapter && idx != mode.chapter {
+                continue
+            }
+            let page_num = idx + 1
+            let padded = pad4(page_num)
+            let spine_step = page_num * 2
+            chapters.push(Chapter {
+                href: "cbz-page-$padded.xhtml",
+                title: "Page $page_num",
+                html: cbz_page_html(page_num, images[idx].path),
+                linear: true,
+                words: 0,
+                cfi: "epubcfi(/6/$spine_step!/4)",
+                narration: [],
+            })
+        }
+    }
+
+    Book {
+        ok: true,
+        error: "",
+        title,
+        author,
+        language: info.language,
+        description: info.summary,
+        publisher: info.publisher,
+        identifier: "",
+        isbn: "",
+        rights: "",
+        published: "",
+        modified: "",
+        layout: "fixed",
+        direction,
+        viewport: "",
+        orientation: "",
+        flow: "",
+        spread: "",
+        cover: images[0].path.clone(),
+        toc: [],
+        landmarks: [],
+        page_list: [],
+        narration_class: "",
+        chapters,
+        resources,
+        total_words: 0,
+        scrambled: [],
+    }
+}
+
 priv fn parse(data: [u8], mode: Mode) -> Book {
     let archive = (try zip.Archive.from_bytes_with(data, zip_options())).ok()
         ?? return empty_book("not_a_book")
@@ -1003,7 +1503,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     }
     let container = entry_text(archive, "META-INF/container.xml")
     if container.is_empty() {
-        return empty_book("not_a_book")
+        return parse_cbz(archive, mode)
     }
     let opf_path = ""
     let first_path = ""
