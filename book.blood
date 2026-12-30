@@ -264,11 +264,21 @@ priv fn entry_bytes(archive: zip.Archive, path: str) -> Vec<u8> {
 // 64 MiB. A style sheet stops at 16 MiB and a font at 64 MiB.
 // Pictures, sound, and film keep the generous ceiling: a
 // comic page or a narration file may honestly be huge.
+priv fn base_media_type(media_type: str) -> str {
+    let base = media_type.trim()
+    let semi = (try base.find(";")).ok()
+    if semi is .Some(at) {
+        base = base[0..at].trim().clone()
+    }
+    epub.internal.lower_ascii(base)
+}
+
 priv fn resource_cap(media_type: str) -> u64 {
-    if media_type == "text/css" {
+    let kind = base_media_type(media_type)
+    if kind == "text/css" {
         return 16777216
     }
-    if epub.fonts.is_font_type(media_type) {
+    if epub.fonts.is_font_type(kind) {
         return 67108864
     }
     536870912
@@ -888,8 +898,66 @@ pub struct RawEntryRequest {
     pub identifier: str,
 }
 
+priv fn check_encryption(archive: zip.Archive) -> (bool, Vec<epub.fonts.Scrambled>) {
+    let scrambled: Vec<epub.fonts.Scrambled> = []
+    if archive.find("META-INF/encryption.xml") is .Some(_) {
+        let encryption_data = entry_bytes_capped(
+            archive, "META-INF/encryption.xml", 33554432)
+        if encryption_data.len() == 0 {
+            return (false, [])
+        }
+        let utf8_ok = (try std.text.from_utf8_slice(encryption_data)).ok() is .Some(_)
+        let utf16_bom = encryption_data.len() >= 2
+            && ((encryption_data[0] == 255 && encryption_data[1] == 254)
+                || (encryption_data[0] == 254 && encryption_data[1] == 255))
+        if !utf8_ok && !utf16_bom {
+            // The lock file is there but cannot be read as UTF-8
+            // or UTF-16 within its ceiling; whatever it declares
+            // stays locked.
+            return (false, [])
+        }
+        let encryption = epub.internal.text_of_bytes(
+            encryption_data.view_of())
+        let parsed = epub.fonts.parse_scrambled(encryption)
+        if !parsed.1 {
+            return (false, [])
+        }
+        scrambled = parsed.0
+    }
+    (true, scrambled)
+}
+
+priv fn is_safe_rel_path(path: str) -> bool {
+    if path.is_empty() || path.starts_with("/") || path.contains("\\") {
+        return false
+    }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." {
+            return false
+        }
+    }
+    true
+}
+
+priv fn find_zip_entry(archive: zip.Archive, path: str) -> Option<str> {
+    if !is_safe_rel_path(path) {
+        return .None
+    }
+    if archive.find(path) is .Some(_) {
+        return .Some(path.clone())
+    }
+    for entry in archive.entries() {
+        let clean = normalize_cbz_path(entry.path)
+        if !clean.is_empty() && clean == path {
+            return .Some(entry.path.clone())
+        }
+    }
+    .None
+}
+
 /// Read one already-known ZIP entry directly without re-parsing
 /// container, package metadata, contents, or encryption XML.
+/// Refuses DRM-locked archives before reading any entry.
 /// For `kind == "chapter"`, decodes text under the 64 MiB chapter cap.
 /// For `kind == "resource"`, reads bytes under `resource_cap` (inferring
 /// `media_type` from `req.path` / `req.scheme` when `req.media_type` is
@@ -901,10 +969,22 @@ pub fn raw_entry(data: [u8], req: RawEntryRequest) -> RawEntryReply {
     }
     let archive = (try zip.Archive.from_bytes_with(data, zip_options())).ok()
         ?? return empty_raw_entry("not_a_book")
-    if archive.find(req.path) is .None {
-        return empty_raw_entry("not_found")
+    let enc = check_encryption(archive)
+    if !enc.0 {
+        return empty_raw_entry("locked")
     }
     if req.kind == "chapter" {
+        if req.path.starts_with(".lembar-cbz-") || !is_safe_rel_path(req.path) {
+            return empty_raw_entry("not_found")
+        }
+        for scrambled_entry in enc.1 {
+            if scrambled_entry.path == req.path {
+                return empty_raw_entry("locked")
+            }
+        }
+        if archive.find(req.path) is .None {
+            return empty_raw_entry("not_found")
+        }
         let bytes = entry_bytes_capped(archive, req.path, 67108864)
         let text = if bytes.len() == 0 {
             ""
@@ -916,13 +996,20 @@ pub fn raw_entry(data: [u8], req: RawEntryRequest) -> RawEntryReply {
         }
     }
     if req.kind == "resource" {
-        let mt = if req.media_type.is_empty() {
+        let entry_path = match find_zip_entry(archive, req.path) {
+            .Some(p) => p,
+            .None => return empty_raw_entry("not_found"),
+        }
+        let mt = if base_media_type(req.media_type).is_empty() {
             infer_media_type(req.path, req.scheme)
         } else {
             req.media_type.clone()
         }
         let cap = resource_cap(mt)
-        let bytes = entry_bytes_capped(archive, req.path, cap)
+        if archive.find("META-INF/container.xml") is .None && cap > 67108864 {
+            cap = 67108864
+        }
+        let bytes = entry_bytes_capped(archive, entry_path, cap)
         if bytes.len() == 0 {
             return empty_raw_entry("not_found")
         }
@@ -965,6 +1052,7 @@ priv struct Mode {
 
 priv struct CbzImage {
     path: str,
+    raw_path: str,
     media_type: str,
     size: u64,
 }
@@ -1004,23 +1092,34 @@ priv fn image_media_type(path: str) -> str {
     ""
 }
 
-priv fn is_skipped_cbz_path(path: str) -> bool {
-    if path.is_empty() || path.ends_with("/") {
-        return true
+priv fn normalize_cbz_path(raw: str) -> str {
+    if raw.is_empty() || raw.ends_with("/") || raw.starts_with("/") || raw.contains("\\") {
+        return ""
     }
-    if path.starts_with("__MACOSX/") || path.contains("/__MACOSX/") {
-        return true
+    let clean: Vec<str> = []
+    for part in raw.split("/") {
+        if part == ".." {
+            return ""
+        }
+        if part.is_empty() || part == "." {
+            continue
+        }
+        if part == "__MACOSX" || part.starts_with(".") {
+            return ""
+        }
+        clean.push(part.clone())
     }
-    let parts = path.split("/")
-    let base = parts[parts.len() - 1]
-    base.is_empty() || base.starts_with(".")
+    if clean.len() == 0 {
+        return ""
+    }
+    std.text.join(clean, "/")
 }
 
-priv fn is_comic_info_path(path: str) -> (bool, bool) {
-    if is_skipped_cbz_path(path) {
+priv fn is_comic_info_path(clean_path: str) -> (bool, bool) {
+    if clean_path.is_empty() {
         return (false, false)
     }
-    let parts = path.split("/")
+    let parts = clean_path.split("/")
     if parts.len() == 1 && epub.internal.lower_ascii(parts[0]) == "comicinfo.xml" {
         return (true, true)
     }
@@ -1307,28 +1406,35 @@ priv fn cbz_page_html(page_num: u64, img_path: str) -> str {
 
 priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
     let images: Vec<CbzImage> = []
+    let seen_paths = Map.new<str, bool>()
     let comic_info_path = ""
     let comic_info_root = false
     for entry in archive.entries() {
-        let path = entry.path
-        if is_skipped_cbz_path(path) {
+        let raw_path = entry.path
+        let path = normalize_cbz_path(raw_path)
+        if path.is_empty() {
             continue
         }
         let ci = is_comic_info_path(path)
         if ci.0 {
             if comic_info_path.is_empty() || (ci.1 && !comic_info_root) {
-                comic_info_path = path.clone()
+                comic_info_path = raw_path.clone()
                 comic_info_root = ci.1
             }
             continue
         }
         let mt = image_media_type(path)
-        if !mt.is_empty() {
+        if !mt.is_empty() && seen_paths.lookup(path) is .None {
+            seen_paths.insert(path.clone(), true)
             images.push(CbzImage {
-                path: path.clone(),
+                path,
+                raw_path: raw_path.clone(),
                 media_type: mt,
                 size: entry.uncompressed_size,
             })
+            if images.len() >= 2000 {
+                break
+            }
         }
     }
     if images.len() == 0 {
@@ -1381,11 +1487,13 @@ priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
 
     let resources: Vec<Resource> = []
     let budget: u64 = 268435456
+    let cbz_cap: u64 = 67108864
     for img in images {
         if !mode.resource.is_empty() {
             if img.path == mode.resource {
-                let bytes = entry_bytes_capped(
-                    archive, img.path, resource_cap(img.media_type))
+                let entry_path = find_zip_entry(archive, mode.resource)
+                    ?? img.raw_path.clone()
+                let bytes = entry_bytes_capped(archive, entry_path, cbz_cap)
                 if bytes.len() > 0 {
                     resources.push(Resource {
                         path: img.path.clone(),
@@ -1404,10 +1512,9 @@ priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
                 size: img.size,
             })
         } else if mode.resources && budget > 0 {
-            let cap = resource_cap(img.media_type)
-            let limit = if cap < 33554432 { cap } else { 33554432 }
+            let limit = if cbz_cap < 33554432 { cbz_cap } else { 33554432 }
             let allowed = if limit < budget { limit } else { budget }
-            let bytes = entry_bytes_capped(archive, img.path, allowed)
+            let bytes = entry_bytes_capped(archive, img.raw_path, allowed)
             if bytes.len() > 0 && bytes.len() <= allowed {
                 budget -= bytes.len()
                 resources.push(Resource {
@@ -1430,7 +1537,7 @@ priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
             let padded = pad4(page_num)
             let spine_step = page_num * 2
             chapters.push(Chapter {
-                href: "cbz-page-$padded.xhtml",
+                href: ".lembar-cbz-page-$padded.xhtml",
                 title: "Page $page_num",
                 html: cbz_page_html(page_num, images[idx].path),
                 linear: true,
@@ -1476,31 +1583,11 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     let archive = (try zip.Archive.from_bytes_with(data, zip_options())).ok()
         ?? return empty_book("not_a_book")
     // Font scrambles can be undone; anything else in here is a lock.
-    let scrambled: Vec<epub.fonts.Scrambled> = []
-    if archive.find("META-INF/encryption.xml") is .Some(_) {
-        let encryption_data = entry_bytes_capped(
-            archive, "META-INF/encryption.xml", 33554432)
-        if encryption_data.len() == 0 {
-            return empty_book("locked")
-        }
-        let utf8_ok = (try std.text.from_utf8_slice(encryption_data)).ok() is .Some(_)
-        let utf16_bom = encryption_data.len() >= 2
-            && ((encryption_data[0] == 255 && encryption_data[1] == 254)
-                || (encryption_data[0] == 254 && encryption_data[1] == 255))
-        if !utf8_ok && !utf16_bom {
-            // The lock file is there but cannot be read as UTF-8
-            // or UTF-16 within its ceiling; whatever it declares
-            // stays locked.
-            return empty_book("locked")
-        }
-        let encryption = epub.internal.text_of_bytes(
-            encryption_data.view_of())
-        let parsed = epub.fonts.parse_scrambled(encryption)
-        if !parsed.1 {
-            return empty_book("locked")
-        }
-        scrambled = parsed.0
+    let enc = check_encryption(archive)
+    if !enc.0 {
+        return empty_book("locked")
     }
+    let scrambled = enc.1
     let container = entry_text(archive, "META-INF/container.xml")
     if container.is_empty() {
         return parse_cbz(archive, mode)
@@ -1867,9 +1954,9 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             nav_item = .Some(i)
         }
         let mt = item.media_type
-        let mt_lo = epub.internal.lower_ascii(mt.trim())
+        let mt_lo = base_media_type(mt)
         let wanted = mt_lo.starts_with("image/") || mt_lo.starts_with("audio/")
-            || mt_lo.starts_with("video/") || mt_lo.starts_with("text/css")
+            || mt_lo.starts_with("video/") || mt_lo == "text/css"
             || epub.fonts.is_font_type(mt)
         if !mode.resource.is_empty() {
             // One resource asked for by path: whole, whatever its

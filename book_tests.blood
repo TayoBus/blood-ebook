@@ -549,7 +549,7 @@ test "cbz opens with natural page ordering and skips macOS junk" {
     assert book.resources[0].path == "page1.png"
     assert book.resources[1].path == "page2.png"
     assert book.resources[2].path == "page10.png"
-    assert book.chapters[0].href == "cbz-page-0001.xhtml"
+    assert book.chapters[0].href == ".lembar-cbz-page-0001.xhtml"
     assert book.chapters[0].title == "Page 1"
     assert book.chapters[0].cfi == "epubcfi(/6/2!/4)"
     assert book.chapters[2].cfi == "epubcfi(/6/6!/4)"
@@ -603,7 +603,7 @@ test "cbz works with open_index, chapter_at, resource_at, raw_entry, locations, 
 
     let ch = chapter_at(bytes, 1)
     assert ch.ok
-    assert ch.chapter.href == "cbz-page-0002.xhtml"
+    assert ch.chapter.href == ".lembar-cbz-page-0002.xhtml"
     assert ch.chapter.html.contains("src=\"p2.jpg\"")
     assert !chapter_at(bytes, 5).ok
 
@@ -635,4 +635,141 @@ test "plain zip without container.xml or images still returns not_a_book" {
     let book = open(archive.to_bytes())
     assert !book.ok && book.error == "not_a_book"
 }
+
+test "parameterized css and font media types still enforce caps" {
+    assert resource_cap("text/css; charset=utf-8") == 16777216
+    assert resource_cap("  TEXT/CSS ; charset=utf-8 ") == 16777216
+    assert resource_cap("font/woff2; charset=binary") == 67108864
+    assert resource_cap("Application/Font-Woff ; foo=bar") == 67108864
+
+    let fat_css = book_with_parts(0, 0, "s", "style.css", "text/css; charset=utf-8", 17000)
+    let bytes = fat_css.to_bytes()
+    assert open_index(bytes).ok
+    assert !resource_at(bytes, "EPUB/style.css").ok
+    let raw_css = raw_entry(bytes, RawEntryRequest {
+        path: "EPUB/style.css",
+        kind: "resource",
+        media_type: "text/css; charset=utf-8",
+        scheme: "",
+        identifier: "",
+    })
+    assert !raw_css.ok && raw_css.error == "not_found"
+}
+
+test "raw_entry refuses drm-locked books" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "META-INF/encryption.xml",
+        "<encryption xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\"><enc:EncryptedData><enc:EncryptionMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#aes128-cbc\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/ch1.xhtml\"/></enc:CipherData></enc:EncryptedData></encryption>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Locked</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"p1\" href=\"pic.png\" media-type=\"image/png\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><body><p>Secret</p></body></html>", .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/pic.png", "secret-png", .Stored)
+    let bytes = archive.to_bytes()
+
+    let ch = raw_entry(bytes, RawEntryRequest {
+        path: "EPUB/ch1.xhtml", kind: "chapter", media_type: "", scheme: "", identifier: "",
+    })
+    assert !ch.ok && ch.error == "locked"
+
+    let res = raw_entry(bytes, RawEntryRequest {
+        path: "EPUB/pic.png", kind: "resource", media_type: "image/png", scheme: "", identifier: "",
+    })
+    assert !res.ok && res.error == "locked"
+}
+
+test "cbz normalizes dot-slash paths and rejects traversal entries" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "./page1.png", "dot-slash-img", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "vol1/./02.png", "mid-dot-img", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "../evil.png", "evil", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "a/../b.png", "evil2", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "/abs.png", "abs", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "bad\\slash.png", "bs", .Stored)
+    let bytes = archive.to_bytes()
+
+    let index = open_index(bytes)
+    assert index.ok
+    assert index.cover == "page1.png"
+    assert index.resources.len() == 2
+    assert index.resources[0].path == "page1.png"
+    assert index.resources[1].path == "vol1/02.png"
+    assert index.chapters[0].html.contains("src=\"page1.png\"")
+
+    let res = resource_at(bytes, "page1.png")
+    assert res.ok
+    assert res.resource.size == 13
+
+    let raw = raw_entry(bytes, RawEntryRequest {
+        path: "page1.png", kind: "resource", media_type: "image/png", scheme: "", identifier: "",
+    })
+    assert raw.ok
+    assert raw.size == 13
+    assert raw.data == res.resource.data
+
+    let raw2 = raw_entry(bytes, RawEntryRequest {
+        path: "vol1/02.png", kind: "resource", media_type: "image/png", scheme: "", identifier: "",
+    })
+    assert raw2.ok && raw2.size == 11
+
+    let raw_trav = raw_entry(bytes, RawEntryRequest {
+        path: "../evil.png", kind: "resource", media_type: "image/png", scheme: "", identifier: "",
+    })
+    assert !raw_trav.ok && raw_trav.error == "not_found"
+
+    // A CBZ with only traversal paths must return not_a_book.
+    let bad = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut bad, "../evil.png", "evil", .Stored)
+    assert epub.testsupport.add_entry(mut bad, "a/../b.png", "evil2", .Stored)
+    let bad_book = open(bad.to_bytes())
+    assert !bad_book.ok && bad_book.error == "not_a_book"
+}
+
+test "cbz prevents synthetic chapter spoofing via .lembar-cbz namespace" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "page1.png", "real-img", .Stored)
+    assert epub.testsupport.add_entry(mut archive, ".lembar-cbz-page-0001.xhtml",
+        "<html><body><script>evil()</script><p>Hijacked</p></body></html>", .Stored)
+    let bytes = archive.to_bytes()
+
+    let index = open_index(bytes)
+    assert index.ok
+    assert index.chapters.len() == 1
+    assert index.chapters[0].href == ".lembar-cbz-page-0001.xhtml"
+    assert index.chapters[0].html.contains("src=\"page1.png\"")
+    assert !index.chapters[0].html.contains("Hijacked")
+
+    let ch = chapter_at(bytes, 0)
+    assert ch.ok
+    assert ch.chapter.html.contains("src=\"page1.png\"")
+    assert !ch.chapter.html.contains("Hijacked")
+
+    let raw_spoof = raw_entry(bytes, RawEntryRequest {
+        path: ".lembar-cbz-page-0001.xhtml",
+        kind: "chapter",
+        media_type: "",
+        scheme: "",
+        identifier: "",
+    })
+    assert !raw_spoof.ok && raw_spoof.error == "not_found"
+}
+
+test "cbz caps collected pages at 2000" {
+    let archive = zip.Archive.new()
+    for i in 0..2005 {
+        let p = pad4(i)
+        assert epub.testsupport.add_entry(mut archive, "p$p.png", "x", .Stored)
+    }
+    let book = open_index(archive.to_bytes())
+    assert book.ok
+    assert book.chapters.len() == 2000
+    assert book.resources.len() == 2000
+}
+
 
