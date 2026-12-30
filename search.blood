@@ -163,12 +163,19 @@ priv fn fold_piece(cp: u32) -> str {
 
 priv struct Folded {
     text: str,
-    map: Vec<u64>,
+    // One entry per byte of the folded text, plus one past the
+    // end: where the written character behind each folded byte
+    // begins, and where it ends. The two differ exactly where
+    // one written character folds to several letters (ß to ss):
+    // a search for one s still names the whole ß, never nothing.
+    starts: Vec<u64>,
+    ends: Vec<u64>,
 }
 
 priv fn fold_text(display: str) -> Folded {
     let folded = ""
-    let map: Vec<u64> = []
+    let starts: Vec<u64> = [0]
+    let ends: Vec<u64> = [0]
     let at: u64 = 0
     loop {
         if at >= display.len() {
@@ -176,10 +183,14 @@ priv fn fold_text(display: str) -> Folded {
         }
         let d = std.text.decode_char(display, at)
         let piece = fold_piece(d.c)
-        if piece.is_empty() && !epub.internal.is_space_cp(d.c) {
-            folded.push(display[at..at + d.len])
-            map.push(at)
+        if piece.is_empty() {
+            // A combining mark folds away into the letter before
+            // it, so café written with a separate accent is the
+            // same word as café written whole. The mark still
+            // belongs to a match ending on that letter.
+            ends[folded.len()] = at + d.len
         } else {
+            starts[folded.len()] = at
             let pat: u64 = 0
             loop {
                 if pat >= piece.len() {
@@ -187,14 +198,20 @@ priv fn fold_text(display: str) -> Folded {
                 }
                 let pd = std.text.decode_char(piece, pat)
                 folded.push(piece[pat..pat + pd.len])
-                map.push(at)
+                // The map counts folded bytes, not letters: a
+                // character no fold touches (…, €, a CJK word)
+                // keeps every later place where it belongs.
+                for _b in 0..pd.len {
+                    starts.push(at)
+                    ends.push(at + d.len)
+                }
                 pat += pd.len
             }
         }
         at += d.len
     }
-    map.push(display.len())
-    Folded { text: folded, map }
+    starts[folded.len()] = display.len()
+    Folded { text: folded, starts, ends }
 }
 
 priv fn fold_query(query: str) -> str {
@@ -203,19 +220,32 @@ priv fn fold_query(query: str) -> str {
     fold_text(collapsed.trim()).text
 }
 
-priv fn occurrences(folded: str, needle: str) -> Vec<u64> {
+priv fn occurrences(folded: Folded, needle: str) -> Vec<u64> {
     let hits: Vec<u64> = []
     if needle.is_empty() {
         return hits
     }
     let from: u64 = 0
     loop {
-        let found = (try folded.find_from(needle, from)).ok()
+        let found = (try folded.text.find_from(needle, from)).ok()
         if found is .None {
             break
         }
         let at = found ?? 0
-        hits.push(at)
+        // One written character can fold to the needle twice
+        // (the two s of ß); that is one place, not two.
+        let same = false
+        if hits.len() > 0 {
+            let prev = hits[hits.len() - 1]
+            if folded.starts[prev] == folded.starts[at]
+                && folded.ends[prev + needle.len()]
+                    == folded.ends[at + needle.len()] {
+                same = true
+            }
+        }
+        if !same {
+            hits.push(at)
+        }
         from = at + needle.len()
     }
     hits
@@ -309,15 +339,14 @@ pub fn in_book(data: [u8], query: str, limit: u64) -> Reply {
         let chapter = book.chapters[c]
         let text = epub.internal.chapter_text(chapter.html)
         let folded = fold_text(text.display)
-        let hits = occurrences(folded.text, needle)
+        let hits = occurrences(folded, needle)
         total += hits.len()
         for o in 0..hits.len() {
             if results.len() >= cap {
                 break
             }
-            let from = folded.map[hits[o]]
-            let to_at = hits[o] + needle.len()
-            let to = folded.map[if to_at > folded.text.len() { folded.text.len() } else { to_at }]
+            let from = folded.starts[hits[o]]
+            let to = folded.ends[hits[o] + needle.len()]
             results.push(Hit {
                 chapter: c,
                 chapter_title: if chapter.title.is_empty() {
@@ -357,7 +386,7 @@ pub fn anchor(
     let anchors: Vec<Anchor> = []
     for i in 0..quotes.len() {
         let needle = fold_query(quotes[i])
-        let hits = occurrences(folded.text, needle)
+        let hits = occurrences(folded, needle)
         if hits.len() == 0 || needle.is_empty() {
             anchors.push(Anchor {
                 found: false, occurrence: 0, occurrences: 0, para: 0,
@@ -370,7 +399,7 @@ pub fn anchor(
         if hint > 0 && hits.len() > 1 {
             let best_gap: u64 = 1000000
             for o in 0..hits.len() {
-                let from = folded.map[hits[o]]
+                let from = folded.starts[hits[o]]
                 let para = para_at(text.paras, from)
                 let gap = if para > hint { para - hint } else { hint - para }
                 if gap < best_gap {
@@ -379,9 +408,8 @@ pub fn anchor(
                 }
             }
         }
-        let from = folded.map[hits[chosen]]
-        let to_at = hits[chosen] + needle.len()
-        let to = folded.map[if to_at > folded.text.len() { folded.text.len() } else { to_at }]
+        let from = folded.starts[hits[chosen]]
+        let to = folded.ends[hits[chosen] + needle.len()]
         anchors.push(Anchor {
             found: true,
             occurrence: chosen,

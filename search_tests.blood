@@ -72,3 +72,66 @@ test "a passage across inline elements keeps its ends" {
         epub.cfi.parse(reply.results[0].cfi_range),
         epub.cfi.parse(reply.results[1].cfi_range)) == -1
 }
+
+priv fn one_chapter_book(body: str) -> Vec<u8> {
+    let archive = zip.Archive.new()
+    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>One</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
+        .Deflated)
+    let page = "<html><head><title>x</title></head><body><p>$body</p></body></html>"
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml", page, .Deflated)
+    archive.to_bytes()
+}
+
+test "search past wide characters keeps its place" {
+    // Every wide character before the word used to shift the
+    // answer: the match came back wrong, or the search trapped.
+    let bytes = one_chapter_book(
+        "… «©€ 😀 中文 العربية Кириллица Ελληνικά café akhir")
+    let reply = in_book(bytes, "cafe", 100)
+    assert reply.ok && reply.total == 1
+    assert reply.results[0].r#match == "café"
+    assert reply.results[0].before.contains("😀")
+    assert reply.results[0].after.contains("akhir")
+    assert epub.cfi.parse(reply.results[0].cfi_range).ok
+    let anchored = anchor(bytes, 0, ["café"], [1])
+    assert anchored.anchors[0].found
+    assert anchored.anchors[0].cfi == reply.results[0].cfi
+}
+
+test "search treats a combining accent as the letter it dresses" {
+    let combining = "cafe"
+    combining.push(std.text.from_scalar(769))
+    let bytes = one_chapter_book("$combining dan café")
+    for query in ["cafe", "café", combining.clone()] {
+        let reply = in_book(bytes, query, 100)
+        assert reply.total == 2
+        assert reply.results[0].r#match == combining
+        assert reply.results[1].r#match == "café"
+    }
+}
+
+test "search a sharp s by one s, two, or its whole name" {
+    let bytes = one_chapter_book("Die straße ist lang")
+    let one = in_book(bytes, "s", 100)
+    // The s of "ist" too: three places, none of them empty.
+    assert one.total == 3
+    assert one.results[1].r#match == "ß"
+    let range = epub.cfi.parse(one.results[1].cfi_range)
+    assert range.ok
+    assert epub.cfi.compare(
+        epub.cfi.parse(epub.cfi.point_text(range.start)),
+        epub.cfi.parse(epub.cfi.point_text(range.end))) == -1
+    let two = in_book(bytes, "ss", 100)
+    assert two.total == 1 && two.results[0].r#match == "ß"
+    let whole = in_book(bytes, "strasse", 100)
+    assert whole.total == 1 && whole.results[0].r#match == "straße"
+    let ligature = in_book(one_chapter_book("Æsop fables"), "ae", 100)
+    assert ligature.total == 1 && ligature.results[0].r#match == "Æ"
+    let first = in_book(one_chapter_book("Æsop fables"), "a", 100)
+    assert first.total == 2 && first.results[0].r#match == "Æ"
+}
