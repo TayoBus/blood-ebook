@@ -19,26 +19,45 @@ pub struct Scrambled {
 /// A malformed or unknown entry answers false: locked.
 pub fn parse_scrambled(source: str) -> (Vec<Scrambled>, bool) {
     // The entries, and whether every entry is a font scramble we
-    // can undo. A malformed or unknown entry means locked.
+    // can undo. A malformed or unknown entry means locked: an
+    // entry that never closes, closes itself, nests, or names
+    // its scheme or file twice is malformed, however friendly
+    // the last word in it looks. No entries at all declares
+    // nothing encrypted, and answers an empty list.
     let out: Vec<Scrambled> = []
     let algorithm = ""
     let uri = ""
     let inside = false
     for ev in epub.internal.parse_xml(source) {
+        if ev.kind == 2 && ev.name == "EncryptedData" {
+            return ([], false)
+        }
         if ev.kind == 0 && ev.name == "EncryptedData" {
+            if inside {
+                return ([], false)
+            }
             inside = true
             algorithm = ""
             uri = ""
         }
         if inside && (ev.kind == 0 || ev.kind == 2)
             && ev.name == "EncryptionMethod" {
+            if !algorithm.is_empty() {
+                return ([], false)
+            }
             algorithm = epub.internal.attr_of(ev, "Algorithm")
         }
         if inside && (ev.kind == 0 || ev.kind == 2)
             && ev.name == "CipherReference" {
+            if !uri.is_empty() {
+                return ([], false)
+            }
             uri = epub.internal.attr_of(ev, "URI")
         }
         if ev.kind == 1 && ev.name == "EncryptedData" {
+            if !inside {
+                return ([], false)
+            }
             let scheme = if algorithm
                 == "http://www.idpf.org/2008/embedding" {
                 "idpf"
@@ -53,6 +72,9 @@ pub fn parse_scrambled(source: str) -> (Vec<Scrambled>, bool) {
             out.push(Scrambled { path: epub.internal.resolve("", uri), scheme })
             inside = false
         }
+    }
+    if inside {
+        return ([], false)
     }
     (out, true)
 }
@@ -72,10 +94,11 @@ pub fn unscramble(bytes: Vec<u8>, scheme: str, identifier: str) -> Vec<u8> {
                 break
             }
             let c = identifier.byte(at)
+            let clen = epub.internal.char_len_at(identifier, at)
             if c != 32 && c != 9 && c != 10 && c != 13 {
-                clean.push(identifier[at..at + 1])
+                clean.push(identifier[at..at + clen])
             }
-            at += 1
+            at += clen
         }
         let digest = std.crypto.sha1(std.bytes.of_str(clean).view_of())
         for i in 0..20 {
@@ -96,10 +119,11 @@ pub fn unscramble(bytes: Vec<u8>, scheme: str, identifier: str) -> Vec<u8> {
                 break
             }
             let c = body.byte(at)
+            let clen = epub.internal.char_len_at(body, at)
             if c != 45 {
-                hex.push(body[at..at + 1])
+                hex.push(body[at..at + clen])
             }
-            at += 1
+            at += clen
         }
         let uuid_ok = hex.len() == 32
         if uuid_ok {

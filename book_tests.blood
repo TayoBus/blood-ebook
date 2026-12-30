@@ -212,3 +212,84 @@ test "a chapter that carries its own narration" {
     let fetched = chapter_at(bytes, 0)
     assert fetched.ok && fetched.chapter.narration.len() == 2
 }
+
+test "a narration moment too large to be a moment" {
+    // A hostile or broken overlay must not overflow the clock;
+    // a moment we cannot believe is simply no moment.
+    assert clock_ms("18446744073709551615s") == 0
+    assert clock_ms("18446744073709551615h") == 0
+    assert clock_ms("999999999999h") == 0
+    assert clock_ms("9999999999:59:59") == 0
+    assert clock_ms("1:1:1:1:1:1:1:1:1:1:1:1:1:1:1:1:1:1:1:1") == 0
+    assert clock_ms("23:59:59.999") == 86399999
+}
+
+priv fn padding(chunks: u64) -> str {
+    // About `chunks` kibibytes of the same letter.
+    let chunk = "x"
+    for i in 0..10 {
+        chunk.push(chunk.clone())
+    }
+    let out = ""
+    for i in 0..chunks {
+        out.push(chunk)
+    }
+    out
+}
+
+priv fn book_with_parts(
+    opf_pad: u64, chapter_pad: u64, extra_id: str,
+    extra_href: str, extra_type: str, extra_pad: u64,
+) -> zip.Archive {
+    let archive = zip.Archive.new()
+    let _ = epub.testsupport.add_entry(mut archive, "mimetype",
+        "application/epub+zip", .Stored)
+    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    let pad = padding(opf_pad)
+    let extra_item = if extra_id.is_empty() { "" } else {
+        "<item id=\"$extra_id\" href=\"$extra_href\" media-type=\"$extra_type\"/>"
+    }
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Big Book</dc:title><!--$pad--></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/>$extra_item</manifest><spine><itemref idref=\"c1\"/></spine></package>",
+        .Deflated)
+    let words = padding(chapter_pad)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><body><p>Small words.</p><!--$words--></body></html>",
+        .Deflated)
+    if !extra_id.is_empty() {
+        let blob = padding(extra_pad)
+        let _ = epub.testsupport.add_entry(mut archive,
+            "EPUB/$extra_href", blob, .Deflated)
+    }
+    archive
+}
+
+test "a giant package file is refused, a giant picture is not" {
+    // The package description is read whole into memory, so it
+    // has a ceiling well past any real manifest; past it the
+    // book does not open rather than swelling without bound.
+    let fat_opf = book_with_parts(34000, 0, "", "", "", 0)
+    let refused = open(fat_opf.to_bytes())
+    assert !refused.ok && refused.error == "not_a_book"
+
+    // One chapter past its ceiling shows blank instead of
+    // swelling; the book and its chapter count stay put.
+    let fat_chapter = book_with_parts(0, 66000, "", "", "", 0)
+    let opened = open_index(fat_chapter.to_bytes())
+    assert opened.ok && opened.chapters.len() == 1
+    let fetched = chapter_at(fat_chapter.to_bytes(), 0)
+    assert fetched.ok && fetched.chapter.html.is_empty()
+
+    // A style sheet past its ceiling is not handed over.
+    let fat_css = book_with_parts(0, 0, "s", "style.css", "text/css", 17000)
+    assert open_index(fat_css.to_bytes()).ok
+    assert !resource_at(fat_css.to_bytes(), "EPUB/style.css").ok
+
+    // But a comic page far past the style ceiling still comes
+    // whole: pictures keep the generous ceiling.
+    let big_pic = book_with_parts(0, 0, "p", "page.png", "image/png", 20000)
+    let pic = resource_at(big_pic.to_bytes(), "EPUB/page.png")
+    assert pic.ok && pic.resource.size == 20480000
+}

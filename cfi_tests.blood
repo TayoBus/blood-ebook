@@ -83,3 +83,13 @@ test "a broken place name is refused" {
         assert !reply(name, "").valid
     }
 }
+
+test "a caret before a wide character is refused, not a crash" {
+    // Only the punctuation the specification names may follow a
+    // caret; a wide character there is simply a broken name.
+    assert !parse("epubcfi(/6/2!/4/2[a^é]/1:0)").ok
+    assert !parse("epubcfi(/6/2!/4/2[a^é,b]/1:0)").ok
+    assert !parse("epubcfi(/6/2!/4/2/1:0[words^☕])").ok
+    assert strip_assertions("/6/2[a^é]/4") == "/6/2/4"
+    assert strip_assertions("/6/2[café]/4") == "/6/2/4"
+}

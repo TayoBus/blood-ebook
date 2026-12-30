@@ -64,3 +64,92 @@ test "scrambled embedded fonts open, real locks stay locked" {
     let locked = scrambled_font_book("http://example.com/drm", "idpf", ident, font)
     assert !locked.ok && locked.error == "locked"
 }
+
+priv fn book_with_encryption(encryption: str) -> epub.book.Book {
+    let archive = zip.Archive.new()
+    let _ = epub.testsupport.add_entry(mut archive, "mimetype",
+        "application/epub+zip", .Stored)
+    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive,
+        "META-INF/encryption.xml", encryption, .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package unique-identifier=\"id\"><metadata><dc:identifier id=\"id\">urn:uuid:12345678-1234-1234-1234-123456789abc</dc:identifier><dc:title>Font Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"f\" href=\"font.ttf\" media-type=\"application/font-sfnt\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><body><p>Words.</p></body></html>", .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/font.ttf",
+        "not really a font", .Deflated)
+    epub.book.open(archive.to_bytes())
+}
+
+test "a malformed lock stays locked, an empty one declares nothing" {
+    let head = "<encryption xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\">"
+    let idpf = "http://www.idpf.org/2008/embedding"
+    // A self-closing entry names no scheme and no file.
+    let self_closing = book_with_encryption(
+        "$head<enc:EncryptedData/></encryption>")
+    assert !self_closing.ok && self_closing.error == "locked"
+    // An entry that never closes.
+    let unclosed = book_with_encryption(
+        "$head<enc:EncryptedData><enc:EncryptionMethod Algorithm=\"$idpf\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/font.ttf\"/></enc:CipherData>")
+    assert !unclosed.ok && unclosed.error == "locked"
+    // An unknown scheme cannot be talked over by a second,
+    // friendly-looking method in the same entry.
+    let talked_over = book_with_encryption(
+        "$head<enc:EncryptedData><enc:EncryptionMethod Algorithm=\"http://example.com/drm\"/><enc:EncryptionMethod Algorithm=\"$idpf\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/font.ttf\"/></enc:CipherData></enc:EncryptedData></encryption>")
+    assert !talked_over.ok && talked_over.error == "locked"
+    // Nor can a second reference move the lock onto the font.
+    let moved = book_with_encryption(
+        "$head<enc:EncryptedData><enc:EncryptionMethod Algorithm=\"$idpf\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/ch1.xhtml\"/><enc:CipherReference URI=\"EPUB/font.ttf\"/></enc:CipherData></enc:EncryptedData></encryption>")
+    assert !moved.ok && moved.error == "locked"
+    // An entry inside an entry is not a font scramble either.
+    let nested = book_with_encryption(
+        "$head<enc:EncryptedData><enc:EncryptedData><enc:EncryptionMethod Algorithm=\"$idpf\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/font.ttf\"/></enc:CipherData></enc:EncryptedData></enc:EncryptedData></encryption>")
+    assert !nested.ok && nested.error == "locked"
+    // Nothing declared encrypted: the book is plain and opens.
+    let empty = book_with_encryption("$head</encryption>")
+    assert empty.ok
+}
+
+test "a lock file that cannot be read stays locked" {
+    // Bytes that are not text at all could be hiding any entry.
+    let archive = zip.Archive.new()
+    let _ = epub.testsupport.add_entry(mut archive, "mimetype",
+        "application/epub+zip", .Stored)
+    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    let junk: Vec<u8> = [60, 101, 110, 99, 255, 254, 60]
+    let _ = (try archive.put("META-INF/encryption.xml",
+        junk.view_of(), .Deflated)).is_ok()
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Font Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
+        .Deflated)
+    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        "<html><body><p>Words.</p></body></html>", .Deflated)
+    let book = epub.book.open(archive.to_bytes())
+    assert !book.ok && book.error == "locked"
+}
+
+test "a scrambled font keyed by a non-ascii identifier" {
+    // The identifier is the book's own words; accents and emoji
+    // in it must not break the unscrambling.
+    let zeros: Vec<u8> = []
+    for i in 0..2100 {
+        zeros.push(0)
+    }
+    let ident = "urn:uuid:café-☕-1234"
+    let idpf = unscramble(zeros, "idpf", ident)
+    assert idpf.len() == 2100
+    let adobe = unscramble(zeros, "adobe", ident)
+    assert adobe.len() == 2100
+    // Undoing twice with the same key gives the font back.
+    let font: Vec<u8> = []
+    for i in 0..2100 {
+        font.push((i % 251).to_u8())
+    }
+    assert unscramble(unscramble(font, "idpf", ident), "idpf", ident) == font
+    assert unscramble(unscramble(font, "adobe", ident), "adobe", ident) == font
+}

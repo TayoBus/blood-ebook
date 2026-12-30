@@ -278,7 +278,9 @@ pub fn parse(s: str) -> Cfi {
         }
         let cp = epub.internal.cp_at(inner, pos)
         if cp == 94 && depth > 0 {
-            pos += 2
+            // The escaped character is one whole character,
+            // however wide it is written.
+            pos += 1 + epub.internal.char_len_at(inner, pos + 1)
             continue
         }
         if cp == 91 {
@@ -488,7 +490,7 @@ pub fn strip_assertions(path: str) -> str {
         let cp = epub.internal.cp_at(path, at)
         let clen = epub.internal.char_len_at(path, at)
         if cp == 94 && depth > 0 {
-            at += 2
+            at += 1 + epub.internal.char_len_at(path, at + 1)
             continue
         }
         if cp == 91 {

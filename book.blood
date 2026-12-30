@@ -213,8 +213,45 @@ priv fn zip_options() -> zip.Options {
     }
 }
 
+// One entry, read whole, but never past its ceiling: the size
+// the archive declares is checked before anything inflates,
+// and the inflate itself is capped the same way, so a lying
+// header cannot swell past it either. Past the ceiling the
+// entry reads as absent, the way a missing one does.
+priv fn entry_bytes_capped(
+    archive: zip.Archive, path: str, cap: u64,
+) -> Vec<u8> {
+    if entry_size(archive, path) > cap {
+        return []
+    }
+    let options = zip.Options {
+        max_entries: 65536,
+        max_archive_bytes: 2147483648,
+        max_entry_bytes: cap,
+        max_inflated_bytes: 1073741824,
+        max_inflate_bytes: cap,
+    }
+    (try archive.bytes(path, options)).ok() ?? []
+}
+
 priv fn entry_bytes(archive: zip.Archive, path: str) -> Vec<u8> {
-    (try archive.bytes(path, zip_options())).ok() ?? []
+    entry_bytes_capped(archive, path, 536870912)
+}
+
+// Ceilings by kind. The package description, contents, and
+// narration maps are read whole and parsed, so they stop at
+// 32 MiB, far past any real manifest. One chapter stops at
+// 64 MiB. A style sheet stops at 16 MiB and a font at 64 MiB.
+// Pictures, sound, and film keep the generous ceiling: a
+// comic page or a narration file may honestly be huge.
+priv fn resource_cap(media_type: str) -> u64 {
+    if media_type == "text/css" {
+        return 16777216
+    }
+    if epub.fonts.is_font_type(media_type) {
+        return 67108864
+    }
+    536870912
 }
 
 // Size of one entry without reading it, 0 when it is not there.
@@ -226,12 +263,18 @@ priv fn entry_size(archive: zip.Archive, path: str) -> u64 {
     0
 }
 
-priv fn entry_text(archive: zip.Archive, path: str) -> str {
-    let data = entry_bytes(archive, path)
+priv fn entry_text_capped(
+    archive: zip.Archive, path: str, cap: u64,
+) -> str {
+    let data = entry_bytes_capped(archive, path, cap)
     if data.len() == 0 {
         return ""
     }
     std.text.from_utf8_slice(data) ?? ""
+}
+
+priv fn entry_text(archive: zip.Archive, path: str) -> str {
+    entry_text_capped(archive, path, 33554432)
 }
 
 // One nav page can carry three lists: the contents, the landmarks
@@ -523,11 +566,24 @@ priv fn clock_ms(value: str) -> u64 {
         }
         let amount = (try std.num.parse_u64(
             if whole.is_empty() { "0" } else { whole })).ok() ?? return 0
-        if last {
-            total = total * 60 + amount
-            return total * scale + fraction_ms * scale / 1000
+        // No narration moment is a billion of anything, and no
+        // book is narrated for a hundred days; past that the
+        // writing is broken or hostile, and the moment is none.
+        // The bounds also keep every product below far from
+        // overflowing.
+        if amount > 999999999 || total > 9999999 {
+            return 0
         }
         total = total * 60 + amount
+        if last {
+            if total > 9999999 {
+                return 0
+            }
+            return total * scale + fraction_ms * scale / 1000
+        }
+    }
+    if total > 9999999 {
+        return 0
     }
     total * scale
 }
@@ -746,7 +802,13 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         ?? return empty_book("not_a_book")
     // Font scrambles can be undone; anything else in here is a lock.
     let scrambled: Vec<epub.fonts.Scrambled> = []
+    let encryption_size = entry_size(archive, "META-INF/encryption.xml")
     let encryption = entry_text(archive, "META-INF/encryption.xml")
+    if encryption_size > 0 && encryption.is_empty() {
+        // The lock file is there but cannot be read as text
+        // within its ceiling; whatever it declares stays locked.
+        return empty_book("locked")
+    }
     if !encryption.is_empty() {
         let parsed = epub.fonts.parse_scrambled(encryption)
         if !parsed.1 {
@@ -1049,7 +1111,8 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             // One resource asked for by path: whole, whatever its
             // size, a scrambled font unscrambled.
             if item.href == mode.resource {
-                let bytes = entry_bytes(archive, item.href)
+                let bytes = entry_bytes_capped(
+                    archive, item.href, resource_cap(mt))
                 for entry in scrambled {
                     if entry.path == item.href {
                         bytes = epub.fonts.unscramble(bytes, entry.scheme, identifier)
@@ -1076,7 +1139,8 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                 })
             }
         } else if wanted && mode.resources {
-            let bytes = entry_bytes(archive, item.href)
+            let bytes = entry_bytes_capped(
+                archive, item.href, resource_cap(mt))
             for entry in scrambled {
                 if entry.path == item.href {
                     bytes = epub.fonts.unscramble(bytes, entry.scheme, identifier)
@@ -1160,7 +1224,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             // Word counts are read at open, light or full, so the
             // percent is exact from the first screen; only the
             // pictures wait. A single fetched chapter counts too.
-            let html = entry_text(archive, item.href)
+            let html = entry_text_capped(archive, item.href, 67108864)
             let words = epub.internal.count_words(epub.internal.chapter_display(html))
             total_words += words
             // The chapter's own narration, when the spine names one
