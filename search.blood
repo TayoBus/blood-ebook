@@ -324,7 +324,7 @@ priv fn cfi_range_at(
 /// accents do not matter. `limit` caps the answers kept
 /// (0 means 100); `total` counts every occurrence.
 pub fn in_book(data: [u8], query: str, limit: u64) -> Reply {
-    let book = epub.book.open_with(data, epub.book.Options { resources: false })
+    let book = epub.book.open_with(data, epub.book.Options { resources: false, words: false })
     if !book.ok {
         return Reply { ok: false, error: book.error.clone(), total: 0, results: [] }
     }
@@ -376,16 +376,20 @@ pub fn in_book(data: [u8], query: str, limit: u64) -> Reply {
 pub fn anchor(
     data: [u8], chapter_index: u64, quotes: Vec<str>, paras: Vec<u64>,
 ) -> AnchorsReply {
-    let book = epub.book.open_with(data, epub.book.Options { resources: false })
-    if !book.ok {
-        return AnchorsReply { ok: false, error: book.error.clone(), anchors: [] }
-    }
-    if chapter_index >= book.chapters.len() {
-        return AnchorsReply { ok: false, error: "no_chapter", anchors: [] }
+    // One chapter is asked about, so one chapter is read; the
+    // rest of the book stays shut.
+    let reply = epub.book.chapter_at(data, chapter_index)
+    if !reply.ok {
+        let error = if reply.error == "not_found" {
+            "no_chapter"
+        } else {
+            reply.error.clone()
+        }
+        return AnchorsReply { ok: false, error, anchors: [] }
     }
     let spine_step = epub.internal.spine_step_of(
-        book.chapters[chapter_index].cfi, (chapter_index + 1) * 2)
-    let text = epub.internal.chapter_text(book.chapters[chapter_index].html)
+        reply.chapter.cfi, (chapter_index + 1) * 2)
+    let text = epub.internal.chapter_text(reply.chapter.html)
     let folded = fold_text(text.display)
     let anchors: Vec<Anchor> = []
     for i in 0..quotes.len() {

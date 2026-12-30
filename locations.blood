@@ -125,7 +125,7 @@ priv fn cfi_at_char(
 
 /// The book's regular places, each with its percent.
 pub fn list(data: [u8]) -> Reply {
-    let book = epub.book.open_with(data, epub.book.Options { resources: false })
+    let book = epub.book.open_with(data, epub.book.Options { resources: false, words: false })
     if !book.ok {
         return Reply {
             ok: false, error: book.error.clone(),
@@ -325,7 +325,7 @@ priv fn chars_at_cfi(
 /// book it is. A name that does not belong to the book is
 /// refused.
 pub fn locate(data: [u8], percent_bp: u64, name: str) -> LocateReply {
-    let book = epub.book.open_with(data, epub.book.Options { resources: false })
+    let book = epub.book.open_with(data, epub.book.Options { resources: false, words: false })
     if !book.ok {
         return LocateReply {
             ok: false, error: book.error.clone(), cfi: "", chapter: 0,

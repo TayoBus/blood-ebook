@@ -735,16 +735,21 @@ priv fn display_options_fixed(source: str) -> bool {
 
 /// How to open a book. `resources: false` skips reading
 /// images, styles, and fonts; metadata and chapters
-/// are read either way.
+/// are read either way. `words: false` skips counting each
+/// chapter's words (and reading its text to do so) for callers
+/// that read the chapter text themselves, like search and
+/// locations; word counts then read 0 and a chapter's place
+/// name carries only its spine step.
 @derive(Copy)
 pub struct Options {
     pub resources: bool,
+    pub words: bool,
 }
 
 /// Open one EPUB from its bytes: metadata, contents,
 /// landmarks, printed pages, chapters, and resources.
 pub fn open(data: [u8]) -> Book {
-    open_with(data, Options { resources: true })
+    open_with(data, Options { resources: true, words: true })
 }
 
 /// Open one EPUB from its bytes, choosing whether resources
@@ -754,6 +759,7 @@ pub fn open_with(data: [u8], options: Options) -> Book {
     parse(data, Mode {
         resources: options.resources, index: false,
         chapter: 0, one_chapter: false, resource: "",
+        words: options.words,
     })
 }
 
@@ -767,6 +773,7 @@ pub fn open_index(data: [u8]) -> Book {
     parse(data, Mode {
         resources: false, index: true,
         chapter: 0, one_chapter: false, resource: "",
+        words: true,
     })
 }
 
@@ -777,6 +784,7 @@ pub fn chapter_at(data: [u8], index: u64) -> ChapterReply {
     let book = parse(data, Mode {
         resources: false, index: false,
         chapter: index, one_chapter: true, resource: "",
+        words: true,
     })
     if !book.ok {
         return ChapterReply {
@@ -800,6 +808,7 @@ pub fn resource_at(data: [u8], path: str) -> ResourceReply {
     let book = parse(data, Mode {
         resources: false, index: false,
         chapter: 0, one_chapter: false, resource: path.clone(),
+        words: false,
     })
     if !book.ok {
         return ResourceReply {
@@ -835,6 +844,7 @@ priv struct Mode {
     chapter: u64,
     one_chapter: bool,
     resource: str,
+    words: bool,
 }
 
 priv fn parse(data: [u8], mode: Mode) -> Book {
@@ -1151,8 +1161,12 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             cur_meta_refines = ""
         }
     }
+    // One piece fetched on its own (a chapter, a resource)
+    // answers without the book's shape around it, so the parts
+    // only the whole book carries are not read at all.
+    let piece = mode.one_chapter || !mode.resource.is_empty()
     // Apple's word on fixed layout completes the package's own.
-    if layout != "fixed" {
+    if layout != "fixed" && !piece {
         let display_options = entry_text(
             archive, "META-INF/com.apple.ibooks.display-options.xml")
         if !display_options.is_empty() && display_options_fixed(display_options) {
@@ -1262,14 +1276,18 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     let toc: Vec<TocItem> = []
     let landmarks: Vec<Landmark> = []
     let page_list: Vec<PageMark> = []
-    if nav_item is .Some(ni) {
+    // A resource reply carries no contents at all; one chapter
+    // still wants its title from the contents.
+    if mode.resource.is_empty() && nav_item is .Some(ni) {
         let nav_text = entry_text(archive, items[ni].href)
         let lists = parse_nav(epub.internal.parse_xml(nav_text), items[ni].href)
         toc = lists.0
         landmarks = lists.1
         page_list = lists.2
     }
-    if (toc.len() == 0 || page_list.len() == 0) && !ncx_id.is_empty() {
+    if mode.resource.is_empty()
+        && (toc.len() == 0 || (page_list.len() == 0 && !piece))
+        && !ncx_id.is_empty() {
         let idx = by_id.lookup(ncx_id)
         if idx is .Some(ni) {
             let ncx_text = entry_text(archive, items[ni].href)
@@ -1277,7 +1295,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             if toc.len() == 0 {
                 toc = parse_toc_ncx(ncx_events, items[ni].href)
             }
-            if page_list.len() == 0 {
+            if page_list.len() == 0 && !piece {
                 page_list = parse_page_list_ncx(
                     ncx_events, items[ni].href)
             }
@@ -1285,7 +1303,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     }
     // Guide shortcuts join the landmarks, without saying the same
     // place twice when a book carries both.
-    for mark in guide {
+    for mark in if piece { [] } else { guide } {
         let known = false
         for have in landmarks {
             if have.href == mark.href && have.kind == mark.kind {
@@ -1334,9 +1352,16 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             // percent is exact from the first screen; only the
             // pictures wait. A single fetched chapter counts too.
             let html = entry_text_capped(archive, item.href, 67108864)
-            let shown = epub.internal.chapter_text(html)
-            let words = epub.internal.count_words(shown.display)
-            let root_path = shown.root_path.clone()
+            // Counting words reads the chapter's whole text;
+            // a caller that reads it itself (search, locations)
+            // asks for no count and pays for the text once.
+            let words: u64 = 0
+            let root_path = "/4"
+            if mode.words {
+                let shown = epub.internal.chapter_text(html)
+                words = epub.internal.count_words(shown.display)
+                root_path = shown.root_path.clone()
+            }
             total_words += words
             // The chapter's own narration, when the book names one
             // for it and that file is in the book. The name lives
