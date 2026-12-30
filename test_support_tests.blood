@@ -7,6 +7,10 @@ pub fn add_entry(mut archive: zip.Archive, path: str, text: str, method: zip.Met
     (try archive.put(path, bytes.view_of(), method)).is_ok()
 }
 
+pub fn add_entry_bytes(mut archive: zip.Archive, path: str, bytes: Vec<u8>, method: zip.Method) -> bool {
+    (try archive.put(path, bytes.view_of(), method)).is_ok()
+}
+
 pub fn small_book_bytes() -> Vec<u8> {
     let archive = zip.Archive.new()
     let _ = add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
