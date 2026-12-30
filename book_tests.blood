@@ -421,3 +421,94 @@ test "an unnamed nav does not steal the contents" {
     assert book.toc[0].href == "EPUB/nav.xhtml#top"
     assert book.toc[1].label == "Right list"
 }
+
+test "raw_entry reads chapter text and binary resources directly" {
+    let archive = zip.Archive.new()
+    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Raw Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"pic\" href=\"pic.png\" media-type=\"image/png\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
+        .Deflated)
+    let chap = std.bytes.of_str("<html><body><p>Le caf")
+    chap.push(233)
+    for b in std.bytes.of_str(".</p></body></html>") {
+        chap.push(b)
+    }
+    assert epub.testsupport.add_entry_bytes(mut archive, "EPUB/ch1.xhtml", chap, .Deflated)
+    assert epub.testsupport.add_entry(mut archive, "EPUB/pic.png", "raw png bytes", .Stored)
+    let bytes = archive.to_bytes()
+
+    let ch_expected = chapter_at(bytes, 0)
+    let ch_raw = raw_entry(bytes, "EPUB/ch1.xhtml", "chapter", "", "")
+    assert ch_raw.ok
+    assert ch_raw.error.is_empty()
+    assert ch_raw.text == ch_expected.chapter.html
+    assert ch_raw.text.contains("café")
+
+    let res_expected = resource_at(bytes, "EPUB/pic.png")
+    let res_raw = raw_entry(bytes, "EPUB/pic.png", "resource", "", "")
+    assert res_raw.ok
+    assert res_raw.size == res_expected.resource.size
+    assert res_raw.data == res_expected.resource.data
+
+    let missing = raw_entry(bytes, "EPUB/missing.xhtml", "chapter", "", "")
+    assert !missing.ok && missing.error == "not_found"
+    let missing_res = raw_entry(bytes, "EPUB/missing.png", "resource", "", "")
+    assert !missing_res.ok && missing_res.error == "not_found"
+    let bad_kind = raw_entry(bytes, "EPUB/pic.png", "other", "", "")
+    assert !bad_kind.ok && bad_kind.error == "unknown_kind"
+    let bad_zip = raw_entry(std.bytes.of_str("not a zip").view_of(), "EPUB/pic.png", "resource", "", "")
+    assert !bad_zip.ok && bad_zip.error == "not_a_book"
+
+    // CSS cap (16 MiB) is enforced on raw_entry just like resource_at.
+    let fat_css = book_with_parts(0, 0, "s", "style.css", "text/css", 17000)
+    let css_refused = raw_entry(fat_css.to_bytes(), "EPUB/style.css", "resource", "", "")
+    assert !css_refused.ok && css_refused.error == "not_found"
+}
+
+test "raw_entry unscrambles idpf and adobe fonts using open_index metadata" {
+    let font: Vec<u8> = []
+    for i in 0..2100 {
+        font.push((i % 251).to_u8())
+    }
+    let want = std.enc.base64_str(font.view_of(), .Standard)
+    let ident = "urn:uuid:12345678-1234-1234-1234-123456789abc"
+    for pair in [
+        ("http://www.idpf.org/2008/embedding", "idpf"),
+        ("http://ns.adobe.com/pdf/enc#RC", "adobe"),
+    ] {
+        let archive = zip.Archive.new()
+        assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+        assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+            "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+            .Deflated)
+        assert epub.testsupport.add_entry(mut archive, "META-INF/encryption.xml",
+            "<encryption xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\"><enc:EncryptedData><enc:EncryptionMethod Algorithm=\"${pair.0}\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/font.woff2\"/></enc:CipherData></enc:EncryptedData></encryption>",
+            .Deflated)
+        assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+            "<package unique-identifier=\"id\"><metadata><dc:identifier id=\"id\">$ident</dc:identifier><dc:title>Font Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"f\" href=\"font.woff2\" media-type=\"font/woff2\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
+            .Deflated)
+        assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+            "<html><body><p>Font test</p></body></html>", .Deflated)
+        let scrambled_bytes = epub.fonts.unscramble(font, pair.1, ident)
+        assert epub.testsupport.add_entry_bytes(mut archive, "EPUB/font.woff2", scrambled_bytes, .Deflated)
+        let bytes = archive.to_bytes()
+
+        let index = open_index(bytes)
+        assert index.ok
+        assert index.identifier == ident
+        assert index.scrambled.len() == 1
+        assert index.scrambled[0].path == "EPUB/font.woff2"
+        assert index.scrambled[0].scheme == pair.1
+
+        let raw = raw_entry(
+            bytes, index.scrambled[0].path, "resource",
+            index.scrambled[0].scheme, index.identifier)
+        assert raw.ok
+        assert raw.size == font.len()
+        assert raw.data == want
+    }
+}
+

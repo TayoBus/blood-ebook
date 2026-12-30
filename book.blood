@@ -68,6 +68,12 @@ pub struct PageMark {
 }
 
 @derive(std.Json)
+pub struct ScrambledFont {
+    pub path: str,
+    pub scheme: str,
+}
+
+@derive(std.Json)
 pub struct Book {
     pub ok: bool,
     pub error: str,
@@ -97,6 +103,7 @@ pub struct Book {
     pub chapters: Vec<Chapter>,
     pub resources: Vec<Resource>,
     pub total_words: u64,
+    pub scrambled: Vec<ScrambledFont>,
 }
 
 // One chapter fetched on its own (chapter_at).
@@ -114,6 +121,17 @@ pub struct ResourceReply {
     pub ok: bool,
     pub error: str,
     pub resource: Resource,
+}
+
+// One raw ZIP entry fetched directly by path without re-parsing
+// the package metadata or spine.
+@derive(std.Json)
+pub struct RawEntryReply {
+    pub ok: bool,
+    pub error: str,
+    pub text: str,
+    pub data: str,
+    pub size: u64,
 }
 
 priv struct Item {
@@ -152,6 +170,7 @@ priv fn empty_book(error: str) -> Book {
         chapters: [],
         resources: [],
         total_words: 0,
+        scrambled: [],
     }
 }
 
@@ -826,6 +845,110 @@ pub fn resource_at(data: [u8], path: str) -> ResourceReply {
     ResourceReply { ok: true, error: "", resource: book.resources[0].clone() }
 }
 
+priv fn infer_media_type(path: str, scheme: str) -> str {
+    if scheme == "idpf" || scheme == "adobe" {
+        return "font/ttf"
+    }
+    let lo = epub.internal.lower_ascii(path.trim())
+    if lo.ends_with(".css") {
+        return "text/css"
+    }
+    if lo.ends_with(".ttf") {
+        return "font/ttf"
+    }
+    if lo.ends_with(".otf") {
+        return "font/otf"
+    }
+    if lo.ends_with(".woff") {
+        return "font/woff"
+    }
+    if lo.ends_with(".woff2") {
+        return "font/woff2"
+    }
+    if lo.ends_with(".sfnt") {
+        return "font/sfnt"
+    }
+    if lo.ends_with(".ttc") {
+        return "font/collection"
+    }
+    ""
+}
+
+priv fn empty_raw_entry(error: str) -> RawEntryReply {
+    RawEntryReply {
+        ok: false, error: error.clone(), text: "", data: "", size: 0,
+    }
+}
+
+pub struct RawEntryRequest {
+    pub path: str,
+    pub kind: str,
+    pub media_type: str,
+    pub scheme: str,
+    pub identifier: str,
+}
+
+/// Read one already-known ZIP entry directly without re-parsing
+/// container, package metadata, contents, or encryption XML.
+/// For `kind == "chapter"`, decodes text under the 64 MiB chapter cap.
+/// For `kind == "resource"`, reads bytes under `resource_cap`,
+/// unscrambles `"idpf"` or `"adobe"` fonts using `identifier`, and
+/// returns base64 `data` + `size`.
+pub fn raw_entry(
+    data: [u8], path: str, kind: str, scheme: str, identifier: str,
+) -> RawEntryReply {
+    let mt = infer_media_type(path, scheme)
+    raw_entry_with(data, RawEntryRequest {
+        path: path.clone(),
+        kind: kind.clone(),
+        media_type: mt,
+        scheme: scheme.clone(),
+        identifier: identifier.clone(),
+    })
+}
+
+/// Same as `raw_entry`, using an explicit manifest `media_type`
+/// for `resource_cap` when known from `open_index`.
+pub fn raw_entry_with(data: [u8], req: RawEntryRequest) -> RawEntryReply {
+    if req.path.is_empty() {
+        return empty_raw_entry("not_found")
+    }
+    let archive = (try zip.Archive.from_bytes_with(data, zip_options())).ok()
+        ?? return empty_raw_entry("not_a_book")
+    if archive.find(req.path) is .None {
+        return empty_raw_entry("not_found")
+    }
+    if req.kind == "chapter" {
+        let bytes = entry_bytes_capped(archive, req.path, 67108864)
+        let text = if bytes.len() == 0 {
+            ""
+        } else {
+            epub.internal.text_of_bytes(bytes.view_of())
+        }
+        return RawEntryReply {
+            ok: true, error: "", text, data: "", size: bytes.len(),
+        }
+    }
+    if req.kind == "resource" {
+        let cap = resource_cap(req.media_type)
+        let bytes = entry_bytes_capped(archive, req.path, cap)
+        if bytes.len() == 0 {
+            return empty_raw_entry("not_found")
+        }
+        if req.scheme == "idpf" || req.scheme == "adobe" {
+            bytes = epub.fonts.unscramble(bytes, req.scheme, req.identifier)
+        }
+        return RawEntryReply {
+            ok: true,
+            error: "",
+            text: "",
+            data: std.enc.base64_str(bytes.view_of(), .Standard),
+            size: bytes.len(),
+        }
+    }
+    empty_raw_entry("unknown_kind")
+}
+
 priv fn empty_chapter() -> Chapter {
     Chapter {
         href: "", title: "", html: "", linear: true, words: 0, cfi: "",
@@ -1451,6 +1574,13 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     if chapters.len() == 0 && mode.resource.is_empty() && !mode.one_chapter {
         return empty_book("not_a_book")
     }
+    let scrambled_fonts: Vec<ScrambledFont> = []
+    for entry in scrambled {
+        scrambled_fonts.push(ScrambledFont {
+            path: entry.path.clone(),
+            scheme: entry.scheme.clone(),
+        })
+    }
     Book {
         ok: true,
         error: "",
@@ -1478,5 +1608,6 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         chapters,
         resources,
         total_words,
+        scrambled: scrambled_fonts,
     }
 }
