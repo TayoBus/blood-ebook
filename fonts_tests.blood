@@ -108,7 +108,25 @@ test "a malformed lock stays locked, an empty one declares nothing" {
     let nested = book_with_encryption(
         "$head<enc:EncryptedData><enc:EncryptedData><enc:EncryptionMethod Algorithm=\"$idpf\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/font.ttf\"/></enc:CipherData></enc:EncryptedData></enc:EncryptedData></encryption>")
     assert !nested.ok && nested.error == "locked"
-    // Nothing declared encrypted: the book is plain and opens.
+    // Malformed XML, truncated tags, non-EncryptedData elements, and
+    // zero-byte or whitespace-only lock files must all stay locked.
+    let garbage = book_with_encryption("<<<not xml at all>>>")
+    assert !garbage.ok && garbage.error == "locked"
+    let truncated = book_with_encryption("$head<enc:EncryptedData")
+    assert !truncated.ok && truncated.error == "locked"
+    let key_only = book_with_encryption(
+        "$head<enc:EncryptedKey><enc:CipherData/></enc:EncryptedKey></encryption>")
+    assert !key_only.ok && key_only.error == "locked"
+    let zero_len = book_with_encryption("")
+    assert !zero_len.ok && zero_len.error == "locked"
+    let spaces = book_with_encryption("   \n  ")
+    assert !spaces.ok && spaces.error == "locked"
+    let wrong_root = book_with_encryption("<locked/>")
+    assert !wrong_root.ok && wrong_root.error == "locked"
+    assert !is_font_type("text/html+font")
+    assert is_font_type("font/woff2")
+    assert is_font_type("application/vnd.ms-opentype; charset=binary")
+    // Nothing declared encrypted: a well-formed empty <encryption> opens.
     let empty = book_with_encryption("$head</encryption>")
     assert empty.ok
 }

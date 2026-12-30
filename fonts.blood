@@ -19,61 +19,106 @@ pub struct Scrambled {
 /// A malformed or unknown entry answers false: locked.
 pub fn parse_scrambled(source: str) -> (Vec<Scrambled>, bool) {
     // The entries, and whether every entry is a font scramble we
-    // can undo. A malformed or unknown entry means locked: an
-    // entry that never closes, closes itself, nests, or names
-    // its scheme or file twice is malformed, however friendly
-    // the last word in it looks. No entries at all declares
-    // nothing encrypted, and answers an empty list.
+    // can undo. Anything we cannot read completely as a valid
+    // <encryption> document containing only well-formed font
+    // <EncryptedData> entries stays locked: parse errors, missing
+    // root, unknown sibling elements like <EncryptedKey>, unclosed
+    // or self-closing or nested entries, or repeated method/ref
+    // elements all answer false. A well-formed empty <encryption/>
+    // declares nothing encrypted and answers an empty list.
+    let parsed = epub.internal.parse_xml_strict(source)
+    if !parsed.1 {
+        return ([], false)
+    }
     let out: Vec<Scrambled> = []
+    let saw_root = false
+    let depth: u64 = 0
+    let inside = false
+    let seen_method = false
+    let seen_ref = false
     let algorithm = ""
     let uri = ""
-    let inside = false
-    for ev in epub.internal.parse_xml(source) {
-        if ev.kind == 2 && ev.name == "EncryptedData" {
+    for ev in parsed.0 {
+        if ev.kind == 3 {
+            continue
+        }
+        if !saw_root {
+            if (ev.kind == 0 || ev.kind == 2) && ev.name == "encryption" {
+                saw_root = true
+                if ev.kind == 0 {
+                    depth = 1
+                }
+                continue
+            }
             return ([], false)
         }
-        if ev.kind == 0 && ev.name == "EncryptedData" {
-            if inside {
-                return ([], false)
-            }
-            inside = true
-            algorithm = ""
-            uri = ""
+        if depth == 0 {
+            // Trailing elements after the root </encryption> are malformed.
+            return ([], false)
         }
-        if inside && (ev.kind == 0 || ev.kind == 2)
-            && ev.name == "EncryptionMethod" {
-            if !algorithm.is_empty() {
+        if ev.kind == 0 || ev.kind == 2 {
+            if depth == 1 {
+                if ev.name != "EncryptedData" || ev.kind == 2 || inside {
+                    return ([], false)
+                }
+                inside = true
+                seen_method = false
+                seen_ref = false
+                algorithm = ""
+                uri = ""
+                depth += 1
+                continue
+            }
+            if inside && ev.name == "EncryptedData" {
                 return ([], false)
             }
-            algorithm = epub.internal.attr_of(ev, "Algorithm")
+            if inside && ev.name == "EncryptionMethod" {
+                if seen_method {
+                    return ([], false)
+                }
+                seen_method = true
+                algorithm = epub.internal.attr_of(ev, "Algorithm")
+            }
+            if inside && ev.name == "CipherReference" {
+                if seen_ref {
+                    return ([], false)
+                }
+                seen_ref = true
+                uri = epub.internal.attr_of(ev, "URI")
+            }
+            if ev.kind == 0 {
+                depth += 1
+            }
+            continue
         }
-        if inside && (ev.kind == 0 || ev.kind == 2)
-            && ev.name == "CipherReference" {
-            if !uri.is_empty() {
+        if ev.kind == 1 {
+            if depth == 0 {
                 return ([], false)
             }
-            uri = epub.internal.attr_of(ev, "URI")
-        }
-        if ev.kind == 1 && ev.name == "EncryptedData" {
-            if !inside {
+            depth -= 1
+            if depth == 1 && ev.name == "EncryptedData" {
+                if !inside {
+                    return ([], false)
+                }
+                let scheme = if algorithm
+                    == "http://www.idpf.org/2008/embedding" {
+                    "idpf"
+                } else if algorithm == "http://ns.adobe.com/pdf/enc#RC" {
+                    "adobe"
+                } else {
+                    ""
+                }
+                if scheme.is_empty() || uri.is_empty() {
+                    return ([], false)
+                }
+                out.push(Scrambled { path: epub.internal.resolve("", uri), scheme })
+                inside = false
+            } else if depth == 0 && ev.name != "encryption" {
                 return ([], false)
             }
-            let scheme = if algorithm
-                == "http://www.idpf.org/2008/embedding" {
-                "idpf"
-            } else if algorithm == "http://ns.adobe.com/pdf/enc#RC" {
-                "adobe"
-            } else {
-                ""
-            }
-            if scheme.is_empty() || uri.is_empty() {
-                return ([], false)
-            }
-            out.push(Scrambled { path: epub.internal.resolve("", uri), scheme })
-            inside = false
         }
     }
-    if inside {
+    if !saw_root || depth != 0 || inside {
         return ([], false)
     }
     (out, true)
@@ -171,8 +216,25 @@ pub fn unscramble(bytes: Vec<u8>, scheme: str, identifier: str) -> Vec<u8> {
 
 /// Whether a manifest media type names a font.
 pub fn is_font_type(media_type: str) -> bool {
-    media_type.contains("font")
-        || media_type == "application/vnd.ms-opentype"
-        || media_type == "application/x-font-ttf"
-        || media_type == "application/x-font-otf"
+    let base = media_type.trim()
+    let semi = (try base.find(";")).ok()
+    if semi is .Some(at) {
+        base = base[0..at].trim().clone()
+    }
+    let mt = epub.internal.lower_ascii(base)
+    mt == "font/ttf"
+        || mt == "font/otf"
+        || mt == "font/woff"
+        || mt == "font/woff2"
+        || mt == "font/sfnt"
+        || mt == "font/collection"
+        || mt == "application/font-woff"
+        || mt == "application/font-woff2"
+        || mt == "application/font-sfnt"
+        || mt == "application/vnd.ms-opentype"
+        || mt == "application/x-font-ttf"
+        || mt == "application/x-font-truetype"
+        || mt == "application/x-font-otf"
+        || mt == "application/x-font-opentype"
+        || mt == "application/x-font-woff"
 }

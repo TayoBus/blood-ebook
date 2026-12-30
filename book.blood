@@ -611,18 +611,20 @@ priv fn clock_ms(value: str) -> u64 {
         // writing is broken or hostile, and the moment is none.
         // The bounds also keep every product below far from
         // overflowing.
-        if amount > 999999999 || total > 9999999 {
+        let max_total = 100000000000 / scale
+        if amount > 999999999 || total > max_total {
             return 0
         }
         total = total * 60 + amount
         if last {
-            if total > 9999999 {
+            if total > max_total {
                 return 0
             }
             return total * scale + fraction_ms * scale / 1000
         }
     }
-    if total > 9999999 {
+    let max_total = 100000000000 / scale
+    if total > max_total {
         return 0
     }
     total * scale
@@ -852,26 +854,24 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         ?? return empty_book("not_a_book")
     // Font scrambles can be undone; anything else in here is a lock.
     let scrambled: Vec<epub.fonts.Scrambled> = []
-    let encryption_size = entry_size(archive, "META-INF/encryption.xml")
-    let encryption_data = entry_bytes_capped(
-        archive, "META-INF/encryption.xml", 33554432)
-    let encryption = epub.internal.text_of_bytes(
-        encryption_data.view_of())
-    if encryption_size > 0 && (encryption.is_empty()
-        || ((try std.text.from_utf8_slice(encryption_data)).ok()
-            is .None
-            && !(encryption_data.len() >= 2
-                && ((encryption_data[0] == 255
-                        && encryption_data[1] == 254)
-                    || (encryption_data[0] == 254
-                        && encryption_data[1] == 255))))) {
-        // The lock file is there but cannot be read as text
-        // within its ceiling; whatever it declares stays locked.
-        // Unlike a chapter, it gets no benefit of the doubt
-        // about its encoding: junk bytes could hide any entry.
-        return empty_book("locked")
-    }
-    if !encryption.is_empty() {
+    if archive.find("META-INF/encryption.xml") is .Some(_) {
+        let encryption_data = entry_bytes_capped(
+            archive, "META-INF/encryption.xml", 33554432)
+        if encryption_data.len() == 0 {
+            return empty_book("locked")
+        }
+        let utf8_ok = (try std.text.from_utf8_slice(encryption_data)).ok() is .Some(_)
+        let utf16_bom = encryption_data.len() >= 2
+            && ((encryption_data[0] == 255 && encryption_data[1] == 254)
+                || (encryption_data[0] == 254 && encryption_data[1] == 255))
+        if !utf8_ok && !utf16_bom {
+            // The lock file is there but cannot be read as UTF-8
+            // or UTF-16 within its ceiling; whatever it declares
+            // stays locked.
+            return empty_book("locked")
+        }
+        let encryption = epub.internal.text_of_bytes(
+            encryption_data.view_of())
         let parsed = epub.fonts.parse_scrambled(encryption)
         if !parsed.1 {
             return empty_book("locked")
@@ -942,6 +942,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     let cur_tag = ""
     let cur_meta_prop = ""
     let cur_meta_refines = ""
+    let cur_meta_scoped = false
     // A metadata field being read, nested tags and all, so a
     // description with markup inside still arrives whole.
     let field = ""
@@ -952,6 +953,13 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     let field_event = ""
     let opf_stack: Vec<str> = []
     for ev in epub.internal.parse_xml(opf) {
+        let in_collection = for anc in opf_stack {
+            if anc == "collection" {
+                break true
+            }
+        } else {
+            false
+        }
         if ev.kind == 0 || ev.kind == 2 {
             cur_tag = ev.name.clone()
             cur_text = ""
@@ -965,8 +973,9 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             }
             if !field.is_empty() && ev.kind == 0 {
                 field_depth += 1
-            } else if ev.kind == 0
-                && (parent == "metadata" || parent == "package")
+            } else if ev.kind == 0 && !in_collection
+                && (parent == "metadata" || parent == "dc-metadata"
+                    || parent == "package")
                 && (ev.name == "title"
                 || ev.name == "creator" || ev.name == "language"
                 || ev.name == "description" || ev.name == "publisher"
@@ -1013,9 +1022,10 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                     })
                 }
             }
-            if ev.name == "meta" {
+            if ev.name == "meta" && !in_collection {
                 cur_meta_prop = epub.internal.attr_of(ev, "property")
                 cur_meta_refines = epub.internal.attr_of(ev, "refines")
+                cur_meta_scoped = true
                 if epub.internal.attr_of(ev, "name") == "cover" {
                     cover_id = epub.internal.attr_of(ev, "content")
                 }
@@ -1051,6 +1061,8 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                         spread = meta_value.clone()
                     }
                 }
+            } else if ev.name == "meta" {
+                cur_meta_scoped = false
             }
         }
         if ev.kind == 3 {
@@ -1121,7 +1133,8 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                 }
             }
             let text = cur_text.trim()
-            if cur_tag == "meta" && cur_meta_refines.is_empty() {
+            if cur_tag == "meta" && cur_meta_scoped
+                && cur_meta_refines.is_empty() {
                 if cur_meta_prop == "rendition:layout"
                     && text == "pre-paginated" {
                     layout = "fixed"
@@ -1159,6 +1172,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             cur_text = ""
             cur_meta_prop = ""
             cur_meta_refines = ""
+            cur_meta_scoped = false
         }
     }
     // One piece fetched on its own (a chapter, a resource)
@@ -1191,15 +1205,20 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         return empty_book("not_a_book")
     }
     // A scramble naming anything but a font in the manifest is a
-    // lock wearing a font scramble's clothes.
+    // lock wearing a font scramble's clothes. Every manifest item
+    // pointing at that path must declare a font type.
     for entry in scrambled {
-        let is_font = false
+        let matched_any = false
+        let all_font = true
         for item in items {
-            if item.href == entry.path && epub.fonts.is_font_type(item.media_type) {
-                is_font = true
+            if item.href == entry.path {
+                matched_any = true
+                if !epub.fonts.is_font_type(item.media_type) {
+                    all_font = false
+                }
             }
         }
-        if !is_font {
+        if !matched_any || !all_font {
             return empty_book("locked")
         }
     }
@@ -1210,6 +1229,11 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     let cover = ""
     let nav_item: Option<u64> = .None
     let resources: Vec<Resource> = []
+    let seen_res = Map.new<str, bool>()
+    // Aggregate inflated-byte ceiling for multi-entry reads so
+    // duplicate manifest/spine references cannot exhaust 32-bit
+    // WASM memory.
+    let budget: u64 = 268435456
     for i in 0..items.len() {
         let item = items[i]
         if epub.internal.has_prop(item.properties, "cover-image")
@@ -1220,14 +1244,15 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             nav_item = .Some(i)
         }
         let mt = item.media_type
-        let wanted = mt.starts_with("image/") || mt.starts_with("audio/")
-            || mt.starts_with("video/") || mt == "text/css"
-            || mt.contains("font") || mt == "application/font-woff"
-            || mt == "application/vnd.ms-opentype"
+        let mt_lo = epub.internal.lower_ascii(mt.trim())
+        let wanted = mt_lo.starts_with("image/") || mt_lo.starts_with("audio/")
+            || mt_lo.starts_with("video/") || mt_lo.starts_with("text/css")
+            || epub.fonts.is_font_type(mt)
         if !mode.resource.is_empty() {
             // One resource asked for by path: whole, whatever its
             // size, a scrambled font unscrambled.
-            if item.href == mode.resource {
+            if item.href == mode.resource && seen_res.lookup(item.href) is .None {
+                seen_res.insert(item.href.clone(), true)
                 let bytes = entry_bytes_capped(
                     archive, item.href, resource_cap(mt))
                 for entry in scrambled {
@@ -1246,30 +1271,39 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             }
         } else if wanted && mode.index {
             // Light open: name and size only, bytes stay shut.
-            let size = entry_size(archive, item.href)
-            if size > 0 {
-                resources.push(Resource {
-                    path: item.href.clone(),
-                    media_type: mt.clone(),
-                    data: "",
-                    size,
-                })
-            }
-        } else if wanted && mode.resources {
-            let bytes = entry_bytes_capped(
-                archive, item.href, resource_cap(mt))
-            for entry in scrambled {
-                if entry.path == item.href {
-                    bytes = epub.fonts.unscramble(bytes, entry.scheme, identifier)
+            if seen_res.lookup(item.href) is .None {
+                seen_res.insert(item.href.clone(), true)
+                let size = entry_size(archive, item.href)
+                if size > 0 {
+                    resources.push(Resource {
+                        path: item.href.clone(),
+                        media_type: mt.clone(),
+                        data: "",
+                        size,
+                    })
                 }
             }
-            if bytes.len() > 0 && bytes.len() <= 33554432 {
-                resources.push(Resource {
-                    path: item.href.clone(),
-                    media_type: mt.clone(),
-                    data: std.enc.base64_str(bytes.view_of(), .Standard),
-                    size: bytes.len(),
-                })
+        } else if wanted && mode.resources {
+            if seen_res.lookup(item.href) is .None && budget > 0 {
+                seen_res.insert(item.href.clone(), true)
+                let cap = resource_cap(mt)
+                let limit = if cap < 33554432 { cap } else { 33554432 }
+                let allowed = if limit < budget { limit } else { budget }
+                let bytes = entry_bytes_capped(archive, item.href, allowed)
+                for entry in scrambled {
+                    if entry.path == item.href {
+                        bytes = epub.fonts.unscramble(bytes, entry.scheme, identifier)
+                    }
+                }
+                if bytes.len() > 0 && bytes.len() <= allowed {
+                    budget -= bytes.len()
+                    resources.push(Resource {
+                        path: item.href.clone(),
+                        media_type: mt.clone(),
+                        data: std.enc.base64_str(bytes.view_of(), .Standard),
+                        size: bytes.len(),
+                    })
+                }
             }
         }
     }
@@ -1351,7 +1385,25 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             // Word counts are read at open, light or full, so the
             // percent is exact from the first screen; only the
             // pictures wait. A single fetched chapter counts too.
-            let html = entry_text_capped(archive, item.href, 67108864)
+            let chap_cap = if mode.one_chapter {
+                67108864
+            } else if budget < 67108864 {
+                budget
+            } else {
+                67108864
+            }
+            let html = if chap_cap > 0 {
+                entry_text_capped(archive, item.href, chap_cap)
+            } else {
+                ""
+            }
+            if !mode.one_chapter {
+                if html.len() < budget {
+                    budget -= html.len()
+                } else {
+                    budget = 0
+                }
+            }
             // Counting words reads the chapter's whole text;
             // a caller that reads it itself (search, locations)
             // asks for no count and pays for the text once.

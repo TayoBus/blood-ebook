@@ -197,15 +197,14 @@ priv fn seg_shown_at(seg: epub.internal.TextSeg, offset: u64) -> u64 {
 
 // How many characters of the whole book come before a named
 // place, or nothing when the name does not belong to this book.
-priv fn chars_at_cfi(
+priv fn point_chars(
     texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>,
-    steps: Vec<u64>, name: str,
+    steps: Vec<u64>, point: epub.cfi.Point,
 ) -> (bool, u64, u64) {
-    let found = epub.cfi.parse(name)
-    if !found.ok || found.start.steps.len() < 2
-        || found.start.steps[0].index != 6
-        || found.start.steps[1].index % 2 != 0
-        || found.start.steps[1].index < 2 {
+    if point.steps.len() < 2
+        || point.steps[0].index != 6
+        || point.steps[1].index % 2 != 0
+        || point.steps[1].index < 2 {
         return (false, 0, 0)
     }
     // The spine step must be a chapter this book actually has,
@@ -214,7 +213,7 @@ priv fn chars_at_cfi(
     let chapter: u64 = 0
     let known = false
     for c in 0..steps.len() {
-        if steps[c] == found.start.steps[1].index {
+        if steps[c] == point.steps[1].index {
             chapter = c
             known = true
         }
@@ -222,12 +221,11 @@ priv fn chars_at_cfi(
     if !known {
         return (false, 0, 0)
     }
-    if found.start.steps.len() > 2
-        && !found.start.steps[2].indirect {
+    if point.steps.len() > 2 && !point.steps[2].indirect {
         return (false, 0, 0)
     }
-    for i in 3..found.start.steps.len() {
-        if found.start.steps[i].indirect {
+    for i in 3..point.steps.len() {
+        if point.steps[i].indirect {
             return (false, 0, 0)
         }
     }
@@ -235,13 +233,13 @@ priv fn chars_at_cfi(
     for c in 0..chapter {
         before += counts[c]
     }
-    if found.start.steps.len() == 2 {
+    if point.steps.len() == 2 {
         // The chapter itself, before any of its words.
         return (true, chapter, before)
     }
     let path = ""
-    for i in 2..found.start.steps.len() {
-        let step = found.start.steps[i]
+    for i in 2..point.steps.len() {
+        let step = point.steps[i]
         path.push("/${step.index}")
         if !step.id.is_empty() {
             let id = epub.internal.escape_assertion(step.id)
@@ -258,7 +256,7 @@ priv fn chars_at_cfi(
         let root = text.root_path.clone()
         bare = "$root${bare[2..bare.len()]}"
     }
-    let last = found.start.steps[found.start.steps.len() - 1]
+    let last = point.steps[point.steps.len() - 1]
     if last.index % 2 == 0 {
         // An element: it must be one the chapter holds. Its
         // place is its first shown words, or where it sits
@@ -289,8 +287,8 @@ priv fn chars_at_cfi(
             epub.internal.char_slice(text.display, 0, mark_at))
         return (true, chapter, before + local)
     }
-    let offset = if found.start.has_offset {
-        found.start.offset
+    let offset = if point.has_offset {
+        point.offset
     } else {
         0
     }
@@ -318,6 +316,27 @@ priv fn chars_at_cfi(
     let at = seg.at + seg_shown_at(seg, offset)
     let local = std.text.char_count(epub.internal.char_slice(text.display, 0, at))
     (true, chapter, before + local)
+}
+
+priv fn chars_at_cfi(
+    texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>,
+    steps: Vec<u64>, name: str,
+) -> (bool, u64, u64) {
+    let found = epub.cfi.parse(name)
+    if !found.ok {
+        return (false, 0, 0)
+    }
+    let start = point_chars(texts, counts, steps, found.start)
+    if !start.0 {
+        return (false, 0, 0)
+    }
+    if found.is_range {
+        let end = point_chars(texts, counts, steps, found.end)
+        if !end.0 {
+            return (false, 0, 0)
+        }
+    }
+    start
 }
 
 /// Given a percent (hundredths, 0..10000), the exact

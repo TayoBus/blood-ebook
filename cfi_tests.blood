@@ -130,3 +130,17 @@ test "nothing sits inside a text step" {
     assert parse("epubcfi(/6/2!/4/2/1,:4,:8)").ok
     assert parse("epubcfi(/6/2!/4/2,/1:0,/3:4)").ok
 }
+
+test "caret-escaped equals and parameter-only element assertions" {
+    let eq_text = parse("epubcfi(/6/2!/4/2/1:4[a^=b])")
+    assert eq_text.ok
+    assert text(eq_text) == "epubcfi(/6/2!/4/2/1:4[a^=b])"
+    let eq_id = parse("epubcfi(/6/2!/4/2[id^=1]/1:0)")
+    assert eq_id.ok
+    assert text(eq_id) == "epubcfi(/6/2!/4/2[id^=1]/1:0)"
+    let elem_bias = parse("epubcfi(/6/2!/4/2[;s=b]/1:0)")
+    assert elem_bias.ok
+    // Unescaped '=' in text or id assertions is still rejected.
+    assert !parse("epubcfi(/6/2!/4/2/1:4[a=b])").ok
+    assert !parse("epubcfi(/6/2!/4/2[id=1]/1:0)").ok
+}

@@ -411,17 +411,17 @@ pub fn decode_entities(content: [u8]) -> str {
     out
 }
 
-pub fn parse_xml(source: str) -> Vec<Ev> {
+pub fn parse_xml_strict(source: str) -> (Vec<Ev>, bool) {
     let data = std.bytes.of_str(source)
     let scanner = xml.Scanner.new()
     scanner.push(data)
     scanner.finish()
     let out: Vec<Ev> = []
     loop {
-        let step = (try scanner.next()).ok() ?? return out
+        let step = (try scanner.next()).ok() ?? return (out, false)
         match step {
-            .Eof => break,
-            .NeedMore => break,
+            .Eof => return (out, true),
+            .NeedMore => return (out, false),
             .Token { token } => {
                 let buf = scanner.buffer()
                 let kind: u64 = match token.kind {
@@ -465,7 +465,10 @@ pub fn parse_xml(source: str) -> Vec<Ev> {
             },
         }
     }
-    out
+}
+
+pub fn parse_xml(source: str) -> Vec<Ev> {
+    parse_xml_strict(source).0
 }
 
 pub fn hex_val(c: u8) -> u64 {
@@ -564,16 +567,17 @@ pub fn resolve(base_dir: str, href: str) -> str {
     }
     let out: Vec<str> = []
     for part in joined.split("/") {
-        if part.is_empty() || part == "." {
+        let decoded = percent_decode_segment(part)
+        if decoded.is_empty() || decoded == "." {
             continue
         }
-        if part == ".." {
+        if decoded == ".." {
             if out.len() > 0 {
                 let _ = (try out.pop()).ok() ?? ""
             }
             continue
         }
-        out.push(percent_decode_segment(part))
+        out.push(decoded)
     }
     std.text.join(out, "/")
 }
@@ -890,7 +894,7 @@ priv fn stack_path(
         if names.len() > 0
             && (names[0] == "svg" || names[0] == "math") {
             path = ""
-            from = 0
+            from = 1
         } else {
             path = "/4"
             from = 0
@@ -1253,12 +1257,40 @@ priv fn utf16_text(data: [u8], from: u64, little: bool) -> str {
                 continue
             }
         }
-        if unit == 0 || (unit >= 55296 && unit <= 57343) {
+        if unit == 0 {
+            continue
+        }
+        if unit >= 55296 && unit <= 57343 {
+            out.push(std.text.from_scalar(65533))
             continue
         }
         out.push(std.text.from_scalar(unit.to_u32()))
     }
     out
+}
+
+priv fn looks_utf16(data: [u8], little: bool) -> bool {
+    let at: u64 = 0
+    loop {
+        if at + 1 >= data.len() || at >= 64 {
+            return false
+        }
+        let lo = if little { data[at] } else { data[at + 1] }
+        let hi = if little { data[at + 1] } else { data[at] }
+        if hi != 0 {
+            return false
+        }
+        if lo == 32 || lo == 9 || lo == 10 || lo == 13 {
+            at += 2
+            continue
+        }
+        return lo == 60 && at + 3 < data.len()
+            && (if little {
+                data[at + 2] != 0 && data[at + 3] == 0
+            } else {
+                data[at + 2] == 0 && data[at + 3] != 0
+            })
+    }
 }
 
 // A file's words, whatever encoding the book kept them in:
@@ -1276,12 +1308,10 @@ pub fn text_of_bytes(data: [u8]) -> str {
     if data.len() >= 2 && data[0] == 254 && data[1] == 255 {
         return utf16_text(data, 2, false)
     }
-    if data.len() >= 4 && data[0] == 60 && data[1] == 0
-        && data[2] != 0 && data[3] == 0 {
+    if looks_utf16(data, true) {
         return utf16_text(data, 0, true)
     }
-    if data.len() >= 4 && data[0] == 0 && data[1] == 60
-        && data[2] == 0 && data[3] != 0 {
+    if looks_utf16(data, false) {
         return utf16_text(data, 0, false)
     }
     let plain = (try std.text.from_utf8_slice(data)).ok()
@@ -1291,8 +1321,7 @@ pub fn text_of_bytes(data: [u8]) -> str {
     let out = ""
     for b in data {
         if b < 128 {
-            let one: Vec<u8> = [b]
-            out.push(std.text.from_utf8_lossy(one.view_of()))
+            out.push(std.text.from_scalar(b.to_u32()))
         } else {
             out.push(std.text.from_scalar(cp1252(b)))
         }
@@ -1317,6 +1346,9 @@ pub fn spine_step_of(cfi: str, fallback: u64) -> u64 {
         let c = cfi.byte(at)
         if c < 48 || c > 57 {
             break
+        }
+        if value > 999999999999999 {
+            return fallback
         }
         value = value * 10 + (c - 48).to_u64()
         digits += 1

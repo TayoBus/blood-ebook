@@ -93,30 +93,35 @@ priv fn cfi_number(s: str, at: u64) -> (u64, u64, bool) {
 // piece, as the specification writes them.
 priv fn assertion_pieces(
     s: str, at: u64,
-) -> (Vec<str>, Vec<u64>, u64, bool) {
+) -> (Vec<str>, Vec<u64>, Vec<u64>, u64, bool) {
     // s[at] is '['; the answer ends just past the closing ']'.
     // Pieces come back unescaped, each with the separator that
-    // followed it (44 comma, 59 semicolon, 0 for the last).
+    // followed it (44 comma, 59 semicolon, 0 for the last) and
+    // the byte offset of the first unescaped '=' in the piece
+    // (or u64::MAX when none was written unescaped).
     let pieces: Vec<str> = []
     let separators: Vec<u64> = []
+    let eq_pos: Vec<u64> = []
     let cur = ""
+    let cur_eq: u64 = 18446744073709551615
     let pos = at + 1
     loop {
         if pos >= s.len() {
-            return (pieces, separators, pos, false)
+            return (pieces, separators, eq_pos, pos, false)
         }
         let cp = epub.internal.cp_at(s, pos)
         let clen = epub.internal.char_len_at(s, pos)
         if cp == 93 {
             pieces.push(cur.clone())
             separators.push(0)
-            return (pieces, separators, pos + 1, true)
+            eq_pos.push(cur_eq)
+            return (pieces, separators, eq_pos, pos + 1, true)
         }
         if cp == 94 {
             let next = epub.internal.cp_at(s, pos + 1)
             if next != 94 && next != 91 && next != 93 && next != 40
                 && next != 41 && next != 44 && next != 59 && next != 61 {
-                return (pieces, separators, pos, false)
+                return (pieces, separators, eq_pos, pos, false)
             }
             cur.push(s[pos + 1..pos + 2])
             pos += 2
@@ -125,12 +130,17 @@ priv fn assertion_pieces(
         if cp == 44 || cp == 59 {
             pieces.push(cur.clone())
             separators.push(cp.to_u64())
+            eq_pos.push(cur_eq)
             cur = ""
+            cur_eq = 18446744073709551615
             pos += 1
             continue
         }
+        if cp == 61 && cur_eq == 18446744073709551615 {
+            cur_eq = cur.len()
+        }
         if cp < 32 || cp == 91 || cp == 40 || cp == 41 {
-            return (pieces, separators, pos, false)
+            return (pieces, separators, eq_pos, pos, false)
         }
         cur.push(s[pos..pos + clen])
         pos += clen
@@ -142,7 +152,7 @@ priv fn assertion_pieces(
 // only say a or b: the place belongs to the words before it
 // or after it.
 priv fn assertion_params(
-    pieces: Vec<str>, separators: Vec<u64>, from: u64,
+    pieces: Vec<str>, separators: Vec<u64>, eq_pos: Vec<u64>, from: u64,
 ) -> (str, bool) {
     let out = ""
     for i in from..pieces.len() {
@@ -150,11 +160,10 @@ priv fn assertion_params(
             return ("", false)
         }
         let piece = pieces[i]
-        let eq = (try piece.find("=")).ok()
-        if eq is .None {
+        let at = eq_pos[i]
+        if at >= piece.len() {
             return ("", false)
         }
-        let at = eq ?? 0
         let name = piece[0..at]
         let value = piece[at + 1..piece.len()]
         if name.is_empty() || value.is_empty()
@@ -188,18 +197,22 @@ priv fn assertion_params(
 // id, then any parameters.
 priv fn cfi_id_assertion(s: str, at: u64) -> (str, str, u64, bool) {
     let found = assertion_pieces(s, at)
-    if !found.3 || found.0.len() == 0 || found.0[0].is_empty()
-        || found.0[0].contains(" ") || found.0[0].contains("=") {
-        return ("", "", found.2, false)
+    if !found.4 || found.0.len() == 0
+        || found.0[0].contains(" ") || found.2[0] < found.0[0].len() {
+        return ("", "", found.3, false)
+    }
+    if found.0[0].is_empty()
+        && !(found.0.len() > 1 && found.1[0] == 59) {
+        return ("", "", found.3, false)
     }
     if found.0.len() > 1 && found.1[0] != 59 {
-        return ("", "", found.2, false)
+        return ("", "", found.3, false)
     }
-    let params = assertion_params(found.0, found.1, 1)
+    let params = assertion_params(found.0, found.1, found.2, 1)
     if !params.1 {
-        return ("", "", found.2, false)
+        return ("", "", found.3, false)
     }
-    (found.0[0].clone(), params.0, found.2, true)
+    (found.0[0].clone(), params.0, found.3, true)
 }
 
 // The bracketed part after a character offset: the words
@@ -208,11 +221,12 @@ priv fn cfi_id_assertion(s: str, at: u64) -> (str, str, u64, bool) {
 // canonical spelling inside the brackets.
 priv fn cfi_text_assertion(s: str, at: u64) -> (str, u64, bool) {
     let found = assertion_pieces(s, at)
-    if !found.3 || found.0.len() == 0 {
-        return ("", found.2, false)
+    if !found.4 || found.0.len() == 0 {
+        return ("", found.3, false)
     }
     let pieces = found.0
     let separators = found.1
+    let eq_pos = found.2
     // Where the parameters begin, if they do.
     let params_at = pieces.len()
     for i in 0..separators.len() {
@@ -227,16 +241,16 @@ priv fn cfi_text_assertion(s: str, at: u64) -> (str, u64, bool) {
         params_at
     }
     if words > 2 {
-        return ("", found.2, false)
+        return ("", found.3, false)
     }
     if words == 2 && separators[0] != 44 {
-        return ("", found.2, false)
+        return ("", found.3, false)
     }
     let out = ""
     let said = false
     for i in 0..words {
-        if pieces[i].contains("=") {
-            return ("", found.2, false)
+        if eq_pos[i] < pieces[i].len() {
+            return ("", found.3, false)
         }
         if i > 0 {
             out.push(",")
@@ -247,17 +261,17 @@ priv fn cfi_text_assertion(s: str, at: u64) -> (str, u64, bool) {
         }
     }
     if params_at < pieces.len() {
-        let params = assertion_params(pieces, separators, params_at)
+        let params = assertion_params(pieces, separators, eq_pos, params_at)
         if !params.1 || params.0.is_empty() {
-            return ("", found.2, false)
+            return ("", found.3, false)
         }
         out.push(params.0)
         said = true
     }
     if !said {
-        return ("", found.2, false)
+        return ("", found.3, false)
     }
-    (out, found.2, true)
+    (out, found.3, true)
 }
 
 // One path: steps, then maybe a character offset. A range end may

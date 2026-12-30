@@ -73,7 +73,7 @@ test "chapter text steps where the body really is" {
     let svg = chapter_text(
         "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>Drawn words</text></svg>")
     assert svg.display == "Drawn words"
-    assert svg.segs[0].path == "/2/2/1"
+    assert svg.segs[0].path == "/2/1"
 }
 
 test "void tags and shouting tags do not swallow the chapter" {
