@@ -6,6 +6,18 @@ test "path resolving" {
     assert resolve("", "content.opf") == "content.opf"
 }
 
+test "runaway nesting stops the scan and keeps what came before" {
+    let page = "<html><body><p>first words</p>"
+    for i in 0..5000 {
+        page.push("<div>")
+    }
+    page.push("buried")
+    let read = parse_xml_strict(page)
+    assert !read.1
+    assert read.0.len() < 600
+    assert chapter_text(page).display == "first words"
+}
+
 test "cdata and named entities read as written" {
     let events = parse_xml(
         "<p><![CDATA[a &lt; b &amp; c]]> &nbsp;&mdash; &rsquo; &#8212; &amp;nbsp;</p>")

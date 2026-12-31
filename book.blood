@@ -416,8 +416,10 @@ priv fn parse_nav(
                         depth: if depth == 0 { 0 } else { depth - 1 },
                     }
                     if section == "toc" {
-                        toc.push(item)
-                    } else {
+                        if toc.len() < 20000 {
+                            toc.push(item)
+                        }
+                    } else if fallback_toc.len() < 20000 {
                         fallback_toc.push(item)
                     }
                 }
@@ -512,7 +514,7 @@ priv fn parse_toc_ncx(events: Vec<ebook.internal.Ev>, ncx_path: str) -> Vec<TocI
     }
     let out: Vec<TocItem> = []
     for item in items {
-        if !item.label.is_empty() {
+        if !item.label.is_empty() && out.len() < 20000 {
             out.push(item.clone())
         }
     }

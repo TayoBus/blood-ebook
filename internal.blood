@@ -417,6 +417,11 @@ pub fn parse_xml_strict(source: str) -> (Vec<Ev>, bool) {
     scanner.push(data)
     scanner.finish()
     let out: Vec<Ev> = []
+    // No honest book nests this deep. Walking a chapter costs a
+    // path copy per level, so a runaway one (a few kilobytes
+    // zipped) froze the caller for a minute; the scan stops here
+    // and keeps what it read.
+    let depth: u64 = 0
     loop {
         let step = (try scanner.next()).ok() ?? return (out, false)
         match step {
@@ -434,6 +439,14 @@ pub fn parse_xml_strict(source: str) -> (Vec<Ev>, bool) {
                 }
                 if kind == 9 {
                     continue
+                }
+                if kind == 0 {
+                    if depth >= 512 {
+                        return (out, false)
+                    }
+                    depth += 1
+                } else if kind == 1 && depth > 0 {
+                    depth -= 1
                 }
                 let name = std.text.from_utf8_slice(token.local(buf)) ?? ""
                 let attrs: Vec<Attr> = []

@@ -318,6 +318,16 @@ test "nested contents keep every level in order" {
     assert toc[5].label == "Two" && toc[5].depth == 0
 }
 
+test "a contents list without end is cut at twenty thousand" {
+    let ncx = "<ncx><navMap>"
+    for i in 0..20005 {
+        ncx.push("<navPoint><navLabel><text>Part</text></navLabel><content src=\"ch1.xhtml\"/></navPoint>")
+    }
+    ncx.push("</navMap></ncx>")
+    let toc = parse_toc_ncx(ebook.internal.parse_xml(ncx), "EPUB/toc.ncx")
+    assert toc.len() == 20000
+}
+
 priv fn book_archive(opf: str, chapter: str) -> Vec<u8> {
     let archive = zip.Archive.new()
     let _ = ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
