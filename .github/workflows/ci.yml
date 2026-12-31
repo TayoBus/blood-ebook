@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood 0.0.26 and lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o /tmp/blood.tar.gz
+          mkdir -p /tmp/blood-extract "$HOME/.blood/bin"
+          tar -xzf /tmp/blood.tar.gz -C /tmp/blood-extract
+          blood_bin=$(find /tmp/blood-extract -name blood -type f | head -n 1)
+          test -n "$blood_bin"
+          cp -a "$(dirname "$blood_bin")/." "$HOME/.blood/bin/"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+
+      - name: Blood test, check, and zero-lint gate
+        run: |
+          blood test
+          blood check
+          lint_out=$(blood lint 2>&1)
+          echo "$lint_out"
+          echo "$lint_out" | grep -q "ok: 0 lint findings"
+
+      - name: Run quickstart on the sample
+        run: |
+          out=$(blood run quickstart.main -- examples/quickstart/sample.epub garden)
+          echo "$out"
+          echo "$out" | grep -q "title: The Garden Gate"
+          echo "$out" | grep -q "chapter 0: First Steps"
+          echo "$out" | grep -q "chapter 1: Second Morning"
+          echo "$out" | grep -q "hits for garden: 4"
+
+      - name: Check README quickstart matches the example
+        run: sh tools/check-readme.sh
+
+      - name: Build as an external dependency
+        run: sh tools/check-consumer.sh

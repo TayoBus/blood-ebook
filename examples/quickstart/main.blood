@@ -1,0 +1,34 @@
+namespace quickstart
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 2 {
+        std.sys.Stdio.eprintln("usage: quickstart <book.epub> <query>")
+        return 1
+    }
+    let data = std.sys.Fs.read(args[0])?
+    let book = epub.book.open_index(data)
+    if !book.ok {
+        std.sys.Stdio.eprintln(book.error)
+        return 1
+    }
+    std.sys.Stdio.write_out("title: ${book.title}\n")?
+    std.sys.Stdio.write_out("author: ${book.author}\n")?
+    std.sys.Stdio.write_out("language: ${book.language}\n")?
+    for i in 0..book.chapters.len() {
+        let chapter = book.chapters[i]
+        let label = if chapter.title.is_empty() { chapter.href } else { chapter.title }
+        std.sys.Stdio.write_out("chapter $i: $label\n")?
+    }
+    let reply = epub.search.in_book(data, args[1], 5)
+    if !reply.ok {
+        std.sys.Stdio.eprintln(reply.error)
+        return 1
+    }
+    std.sys.Stdio.write_out("hits for ${args[1]}: ${reply.total}\n")?
+    for i in 0..reply.results.len() {
+        let hit = reply.results[i]
+        std.sys.Stdio.write_out("  $i: chapter ${hit.chapter}: ${hit.r#match}\n")?
+    }
+    0
+}
