@@ -21,6 +21,8 @@ Blood's own repository has an
 [`epub`](https://github.com/anomalyco/blood/tree/dev/pkg/epub) package, a
 container reader and writer that is not in the 0.0.26 release. This library
 covers the reading side: search, CFI, locations, font deobfuscation and CBZ.
+It started inside Lembar on 29 December 2026, before that package was merged
+on 30 December.
 
 It powers https://lembar.rezhajul.io.
 
