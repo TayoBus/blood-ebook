@@ -7,9 +7,9 @@ pages, chapters and resources. It also searches the text, finds saved passages
 again, computes regular locations, reads EPUB CFI place names and undoes
 embedded-font obfuscation.
 
-The package is called `epub`, so you call `epub.book.open`. It depends only
-on Blood's own `zip` and `xml`
-packages and asks for no host capabilities (`caps: []`).
+The package is called `ebook`, so you call `ebook.book.open`. It depends only
+on Blood's own `zip` and `xml` packages and asks for no host capabilities
+(`caps: []`).
 
 > ## ⚠ PRE-ALPHA: NO API COMPATIBILITY GUARANTEE
 >
@@ -33,7 +33,7 @@ It powers https://lembar.rezhajul.io.
 ## Install
 
 ```sh
-blood pkg add github:rezhajulio/blood-ebook@v0.1.0 --name epub
+blood pkg add github:rezhajulio/blood-ebook@v0.1.0 --name ebook
 ```
 
 `--name` is required: the repository name differs from the package name.
@@ -41,7 +41,7 @@ blood pkg add github:rezhajulio/blood-ebook@v0.1.0 --name epub
 Or declare the dependency in a manifest:
 
 ```blood
-Dep { name: "epub", source: .Git { url: "https://github.com/rezhajulio/blood-ebook.git", tag: "v0.1.0" }, caps: [] }
+Dep { name: "ebook", source: .Git { url: "https://github.com/rezhajulio/blood-ebook.git", tag: "v0.1.0" }, caps: [] }
 ```
 
 Then run `blood pkg lock`; the lockfile pins the commit and content hash.
@@ -59,7 +59,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         return 1
     }
     let data = std.sys.Fs.read(args[0])?
-    let book = epub.book.open_index(data)
+    let book = ebook.book.open_index(data)
     if !book.ok {
         std.sys.Stdio.eprintln(book.error)
         return 1
@@ -72,7 +72,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         let label = if chapter.title.is_empty() { chapter.href } else { chapter.title }
         std.sys.Stdio.write_out("chapter $i: $label\n")?
     }
-    let reply = epub.search.in_book(data, args[1], 5)
+    let reply = ebook.search.in_book(data, args[1], 5)
     if !reply.ok {
         std.sys.Stdio.eprintln(reply.error)
         return 1
@@ -102,7 +102,7 @@ be read. The error words are `"not_a_book"`, `"locked"`, and `"not_found"`
 `cfi.reply`, `"unknown_kind"` from `book.raw_entry`). Nothing here touches
 the filesystem, the network, or a clock.
 
-### `epub.book`: opening a book
+### `ebook.book`: opening a book
 
 | Function | Signature | Notes |
 | --- | --- | --- |
@@ -145,7 +145,7 @@ Vec<Landmark>`, `page_list: Vec<PageMark>`, `narration_class: str`,
 - `RawEntryReply`: `ok`, `error`, `text`, `data`, `size: u64`.
 - `RawEntryRequest`: `path`, `kind`, `media_type`, `scheme`, `identifier`.
 
-### `epub.search`: finding words
+### `ebook.search`: finding words
 
 | Function | Signature | Notes |
 | --- | --- | --- |
@@ -158,7 +158,7 @@ Vec<Landmark>`, `page_list: Vec<PageMark>`, `narration_class: str`,
 `occurrence: u64`, `occurrences: u64`, `para: u64`, `cfi`, `cfi_range`,
 `before`, `after`. `AnchorsReply`: `ok`, `error`, `anchors: Vec<Anchor>`.
 
-### `epub.locations`: percent and place
+### `ebook.locations`: percent and place
 
 | Function | Signature | Notes |
 | --- | --- | --- |
@@ -170,7 +170,7 @@ Vec<Landmark>`, `page_list: Vec<PageMark>`, `narration_class: str`,
 1500), `locations: Vec<Location>`. `LocateReply`: `ok`, `error`, `cfi`,
 `chapter: u64`, `chars: u64`, `total_chars: u64`, `percent_bp: u64`.
 
-### `epub.cfi`: naming a place
+### `ebook.cfi`: naming a place
 
 | Function | Signature | Notes |
 | --- | --- | --- |
@@ -188,7 +188,7 @@ Vec<Landmark>`, `page_list: Vec<PageMark>`, `narration_class: str`,
 `params: str`. `Reply`: `ok`, `error`, `valid: bool`, `is_range: bool`,
 `canonical`, `start`, `end`, `order: i64`, `other_valid: bool`.
 
-### `epub.fonts`: scrambled embedded fonts
+### `ebook.fonts`: scrambled embedded fonts
 
 | Function | Signature | Notes |
 | --- | --- | --- |
@@ -201,10 +201,10 @@ Vec<Landmark>`, `page_list: Vec<PageMark>`, `narration_class: str`,
 Most reply structs derive `std.Json`, so a host can hand them straight to
 a shell as JSON, but nothing in the package requires it.
 
-### Not API: `epub.internal` and `epub.testsupport`
+### Not API: `ebook.internal` and `ebook.testsupport`
 
-`epub.internal` is shared plumbing for the package (XML event scanning,
-chapter text, CFI point arithmetic) and `epub.testsupport` builds the
+`ebook.internal` is shared plumbing for the package (XML event scanning,
+chapter text, CFI point arithmetic) and `ebook.testsupport` builds the
 books the tests share. Both are public only because Blood keeps `priv`
 inside one namespace. They are not API and may change without notice.
 

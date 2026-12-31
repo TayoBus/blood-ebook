@@ -1,4 +1,4 @@
-namespace epub.internal
+namespace ebook.internal
 
 test "path resolving" {
     assert resolve("EPUB", "text/ch1.xhtml") == "EPUB/text/ch1.xhtml"

@@ -1,27 +1,27 @@
-namespace epub.fonts
+namespace ebook.fonts
 
 priv fn scrambled_font_book(
     algorithm: str, scheme: str, ident: str, font: Vec<u8>,
-) -> epub.book.Book {
+) -> ebook.book.Book {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype",
         "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/encryption.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/encryption.xml",
         "<encryption xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\"><enc:EncryptedData><enc:EncryptionMethod Algorithm=\"$algorithm\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/font.ttf\"/></enc:CipherData></enc:EncryptedData></encryption>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package unique-identifier=\"id\"><metadata><dc:identifier id=\"id\">$ident</dc:identifier><dc:title>Font Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"f\" href=\"font.ttf\" media-type=\"application/font-sfnt\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p>Set in a scrambled font.</p></body></html>",
         .Deflated)
     let scrambled = unscramble(font, scheme, ident)
     let _ = (try archive.put("EPUB/font.ttf",
         scrambled.view_of(), .Deflated)).is_ok()
-    epub.book.open(archive.to_bytes())
+    ebook.book.open(archive.to_bytes())
 }
 
 test "scrambled embedded fonts open, real locks stay locked" {
@@ -65,23 +65,23 @@ test "scrambled embedded fonts open, real locks stay locked" {
     assert !locked.ok && locked.error == "locked"
 }
 
-priv fn book_with_encryption(encryption: str) -> epub.book.Book {
+priv fn book_with_encryption(encryption: str) -> ebook.book.Book {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype",
         "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive,
+    let _ = ebook.testsupport.add_entry(mut archive,
         "META-INF/encryption.xml", encryption, .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package unique-identifier=\"id\"><metadata><dc:identifier id=\"id\">urn:uuid:12345678-1234-1234-1234-123456789abc</dc:identifier><dc:title>Font Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"f\" href=\"font.ttf\" media-type=\"application/font-sfnt\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p>Words.</p></body></html>", .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/font.ttf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/font.ttf",
         "not really a font", .Deflated)
-    epub.book.open(archive.to_bytes())
+    ebook.book.open(archive.to_bytes())
 }
 
 test "a malformed lock stays locked, an empty one declares nothing" {
@@ -134,20 +134,20 @@ test "a malformed lock stays locked, an empty one declares nothing" {
 test "a lock file that cannot be read stays locked" {
     // Bytes that are not text at all could be hiding any entry.
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype",
         "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
     let junk: Vec<u8> = [60, 101, 110, 99, 255, 254, 60]
     let _ = (try archive.put("META-INF/encryption.xml",
         junk.view_of(), .Deflated)).is_ok()
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Font Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p>Words.</p></body></html>", .Deflated)
-    let book = epub.book.open(archive.to_bytes())
+    let book = ebook.book.open(archive.to_bytes())
     assert !book.ok && book.error == "locked"
 }
 

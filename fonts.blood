@@ -1,4 +1,4 @@
-namespace epub.fonts
+namespace ebook.fonts
 
 // Embedded fonts, lightly scrambled. Some books scramble their
 // embedded fonts so the font file cannot simply be lifted out.
@@ -26,7 +26,7 @@ pub fn parse_scrambled(source: str) -> (Vec<Scrambled>, bool) {
     // or self-closing or nested entries, or repeated method/ref
     // elements all answer false. A well-formed empty <encryption/>
     // declares nothing encrypted and answers an empty list.
-    let parsed = epub.internal.parse_xml_strict(source)
+    let parsed = ebook.internal.parse_xml_strict(source)
     if !parsed.1 {
         return ([], false)
     }
@@ -77,14 +77,14 @@ pub fn parse_scrambled(source: str) -> (Vec<Scrambled>, bool) {
                     return ([], false)
                 }
                 seen_method = true
-                algorithm = epub.internal.attr_of(ev, "Algorithm")
+                algorithm = ebook.internal.attr_of(ev, "Algorithm")
             }
             if inside && ev.name == "CipherReference" {
                 if seen_ref {
                     return ([], false)
                 }
                 seen_ref = true
-                uri = epub.internal.attr_of(ev, "URI")
+                uri = ebook.internal.attr_of(ev, "URI")
             }
             if ev.kind == 0 {
                 depth += 1
@@ -111,7 +111,7 @@ pub fn parse_scrambled(source: str) -> (Vec<Scrambled>, bool) {
                 if scheme.is_empty() || uri.is_empty() {
                     return ([], false)
                 }
-                out.push(Scrambled { path: epub.internal.resolve("", uri), scheme })
+                out.push(Scrambled { path: ebook.internal.resolve("", uri), scheme })
                 inside = false
             } else if depth == 0 && ev.name != "encryption" {
                 return ([], false)
@@ -139,7 +139,7 @@ pub fn unscramble(bytes: Vec<u8>, scheme: str, identifier: str) -> Vec<u8> {
                 break
             }
             let c = identifier.byte(at)
-            let clen = epub.internal.char_len_at(identifier, at)
+            let clen = ebook.internal.char_len_at(identifier, at)
             if c != 32 && c != 9 && c != 10 && c != 13 {
                 clean.push(identifier[at..at + clen])
             }
@@ -154,7 +154,7 @@ pub fn unscramble(bytes: Vec<u8>, scheme: str, identifier: str) -> Vec<u8> {
         // Adobe: the UUID inside the identifier, byte for byte.
         let hex = ""
         let body = identifier.trim()
-        let lowered = epub.internal.lower_ascii(body)
+        let lowered = ebook.internal.lower_ascii(body)
         if lowered.starts_with("urn:uuid:") {
             body = body[9..body.len()].trim().clone()
         }
@@ -164,7 +164,7 @@ pub fn unscramble(bytes: Vec<u8>, scheme: str, identifier: str) -> Vec<u8> {
                 break
             }
             let c = body.byte(at)
-            let clen = epub.internal.char_len_at(body, at)
+            let clen = ebook.internal.char_len_at(body, at)
             if c != 45 {
                 hex.push(body[at..at + clen])
             }
@@ -177,8 +177,8 @@ pub fn unscramble(bytes: Vec<u8>, scheme: str, identifier: str) -> Vec<u8> {
                 if i >= 32 {
                     break
                 }
-                let hi = epub.internal.hex_val(hex.byte(i))
-                let lo = epub.internal.hex_val(hex.byte(i + 1))
+                let hi = ebook.internal.hex_val(hex.byte(i))
+                let lo = ebook.internal.hex_val(hex.byte(i + 1))
                 let c = hex.byte(i)
                 let d = hex.byte(i + 1)
                 let hexish = (c >= 48 && c <= 57)
@@ -221,7 +221,7 @@ pub fn is_font_type(media_type: str) -> bool {
     if semi is .Some(at) {
         base = base[0..at].trim().clone()
     }
-    let mt = epub.internal.lower_ascii(base)
+    let mt = ebook.internal.lower_ascii(base)
     mt == "font/ttf"
         || mt == "font/otf"
         || mt == "font/woff"

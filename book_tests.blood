@@ -1,8 +1,8 @@
-namespace epub.book
+namespace ebook.book
 
 test "contents from a nav page" {
     let nav = "<html><body><nav epub:type=\"toc\"><ol><li><a href=\"ch1.xhtml\">One</a><ol><li><a href=\"ch1.xhtml#s2\">Part</a></li></ol></li><li><a href=\"ch2.xhtml\">Two</a></li></ol></nav></body></html>"
-    let toc = parse_nav(epub.internal.parse_xml(nav), "EPUB/nav.xhtml").0
+    let toc = parse_nav(ebook.internal.parse_xml(nav), "EPUB/nav.xhtml").0
     assert toc.len() == 3
     assert toc[0].label == "One" && toc[0].href == "EPUB/ch1.xhtml"
     assert toc[1].depth == 1 && toc[1].href == "EPUB/ch1.xhtml#s2"
@@ -10,17 +10,17 @@ test "contents from a nav page" {
 
 test "a whole small book" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    assert ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<?xml version=\"1.0\"?><container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Small Book</dc:title><dc:creator>Ada</dc:creator><dc:language>en</dc:language></metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine page-progression-direction=\"rtl\"><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/nav.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/nav.xhtml",
         "<html><body><nav epub:type=\"toc\"><ol><li><a href=\"ch1.xhtml\">Start</a></li></ol></nav></body></html>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p>Hello reader</p></body></html>", .Deflated)
     let bytes = archive.to_bytes()
     let book = open(bytes)
@@ -34,7 +34,7 @@ test "a whole small book" {
 }
 
 test "words and chapter cfi in the bundle" {
-    let book = open(epub.testsupport.small_book_bytes())
+    let book = open(ebook.testsupport.small_book_bytes())
     assert book.ok
     assert book.chapters[0].words == 8
     assert book.chapters[1].words == 7
@@ -44,24 +44,24 @@ test "words and chapter cfi in the bundle" {
 
 test "rich metadata, landmarks, and printed pages" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    assert ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive,
+    assert ebook.testsupport.add_entry(mut archive,
         "META-INF/com.apple.ibooks.display-options.xml",
         "<?xml version=\"1.0\"?><display_options><platform name=\"*\"><option name=\"fixed-layout\">true</option><option name=\"open-to-spread\">true</option></platform></display_options>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package unique-identifier=\"bookid\"><metadata><dc:identifier id=\"bookid\">urn:uuid:rich-1</dc:identifier><dc:identifier opf:scheme=\"ISBN\">978-602-000-000-1</dc:identifier><dc:title>Rich Book</dc:title><dc:creator>Ada</dc:creator><dc:language>id</dc:language><dc:description>&lt;p&gt;A &lt;b&gt;warm&lt;/b&gt; story.&lt;/p&gt;</dc:description><dc:publisher>Warm Press</dc:publisher><dc:rights>Copyright Ada</dc:rights><dc:date>2024-05-01</dc:date><meta property=\"dcterms:modified\">2025-01-02T03:04:05Z</meta><meta property=\"rendition:viewport\">width=600, height=800</meta><meta property=\"rendition:orientation\">landscape</meta><meta property=\"rendition:flow\">paginated</meta><meta property=\"rendition:spread\">both</meta><meta property=\"rendition:spread\" refines=\"#c1\">none</meta></metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c2\" href=\"ch2.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"c2\"/></spine><guide><reference type=\"index\" title=\"Index\" href=\"ch2.xhtml#idx\"/><reference type=\"text\" title=\"Start\" href=\"ch1.xhtml\"/></guide></package>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/nav.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/nav.xhtml",
         "<html><body><nav epub:type=\"toc\"><ol><li><a href=\"ch1.xhtml\">One</a></li><li><a href=\"ch2.xhtml\">Two</a></li></ol></nav><nav epub:type=\"landmarks\"><ol><li><a epub:type=\"cover\" href=\"ch1.xhtml\">Cover</a></li><li><a epub:type=\"bodymatter\" href=\"ch1.xhtml#start\">Start of the story</a></li></ol></nav><nav epub:type=\"page-list\"><ol><li><a href=\"ch1.xhtml#start\">1</a></li><li><a href=\"ch1.xhtml#p2\">2</a></li><li><a href=\"ch2.xhtml\">3</a></li></ol></nav></body></html>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p id=\"start\">Hello</p><p id=\"p2\">Page two</p></body></html>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/ch2.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/ch2.xhtml",
         "<html><body><p id=\"idx\">Index words</p></body></html>", .Deflated)
     let book = open(archive.to_bytes())
     assert book.ok
@@ -91,17 +91,17 @@ test "rich metadata, landmarks, and printed pages" {
 
 test "older guide and printed pages, isbn by shape" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    assert ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "OEBPS/content.opf",
+    assert ebook.testsupport.add_entry(mut archive, "OEBPS/content.opf",
         "<package unique-identifier=\"id\"><metadata><dc:identifier id=\"id\">9786020000002</dc:identifier><dc:title>Old Book</dc:title><dc:date opf:event=\"publication\">1999</dc:date></metadata><manifest><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine toc=\"ncx\"><itemref idref=\"c1\"/></spine><guide><reference type=\"text\" title=\"Beginning\" href=\"ch1.xhtml\"/></guide></package>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "OEBPS/toc.ncx",
+    assert ebook.testsupport.add_entry(mut archive, "OEBPS/toc.ncx",
         "<ncx><navMap><navPoint id=\"n1\"><navLabel><text>One</text></navLabel><content src=\"ch1.xhtml\"/></navPoint></navMap><pageList><pageTarget id=\"p1\" type=\"normal\" value=\"7\"><navLabel><text>7</text></navLabel><content src=\"ch1.xhtml#p7\"/></pageTarget><pageTarget id=\"p2\" type=\"normal\" value=\"8\"><navLabel><text>8</text></navLabel><content src=\"ch1.xhtml#p8\"/></pageTarget></pageList></ncx>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "OEBPS/ch1.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "OEBPS/ch1.xhtml",
         "<html><body><p id=\"p7\">Seven</p><p id=\"p8\">Eight</p></body></html>",
         .Deflated)
     let book = open(archive.to_bytes())
@@ -121,18 +121,18 @@ test "older guide and printed pages, isbn by shape" {
 
 test "light open, one chapter, one resource" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    assert ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Picture Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c2\" href=\"gone.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c3\" href=\"ch3.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"pic\" href=\"pic.png\" media-type=\"image/png\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"c2\"/><itemref idref=\"c3\"/></spine></package>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p>First page words</p><img src=\"pic.png\"/></body></html>", .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/ch3.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/ch3.xhtml",
         "<html><body><p>Third page</p></body></html>", .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/pic.png", "not really a png", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/pic.png", "not really a png", .Stored)
     let bytes = archive.to_bytes()
     let index = open_index(bytes)
     assert index.ok
@@ -173,22 +173,22 @@ test "a chapter that carries its own narration" {
     assert clock_ms("") == 0
     assert clock_ms("soon") == 0
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    assert ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Read To Me</dc:title><dc:language>en</dc:language><meta property=\"media:active-class\">-epub-media-overlay-active</meta></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\" media-overlay=\"n1\"/><item id=\"c2\" href=\"ch2.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"n1\" href=\"audio/ch1.smil\" media-type=\"application/smil+xml\"/><item id=\"a1\" href=\"audio/ch1.mp3\" media-type=\"audio/mpeg\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"c2\" media-overlay=\"n1\"/></spine></package>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p id=\"s1\">First sentence.</p><p id=\"s2\">Second one.</p></body></html>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/ch2.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/ch2.xhtml",
         "<html><body><p>Quiet chapter.</p></body></html>", .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/audio/ch1.smil",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/audio/ch1.smil",
         "<smil xmlns=\"http://www.w3.org/ns/SMIL\" xmlns:epub=\"http://www.idpf.org/2007/ops\" version=\"3.0\"><body><seq epub:textref=\"../ch1.xhtml\" epub:type=\"bodymatter\"><par id=\"p1\"><text src=\"../ch1.xhtml#s1\"/><audio src=\"ch1.mp3\" clipBegin=\"0:00:00.000\" clipEnd=\"0:00:01.250\"/></par><par id=\"p2\"><audio src=\"ch1.mp3\" clipBegin=\"1.25s\"/><text src=\"../ch1.xhtml#s2\"/></par><par id=\"p3\"><text src=\"https://example.com/ch1.xhtml#s3\"/><audio src=\"ch1.mp3\" clipBegin=\"3s\" clipEnd=\"4s\"/></par></seq></body></smil>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/audio/ch1.mp3",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/audio/ch1.mp3",
         "not really sound", .Stored)
     let bytes = archive.to_bytes()
     let book = open_index(bytes)
@@ -242,25 +242,25 @@ priv fn book_with_parts(
     extra_href: str, extra_type: str, extra_pad: u64,
 ) -> zip.Archive {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype",
         "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
     let pad = padding(opf_pad)
     let extra_item = if extra_id.is_empty() { "" } else {
         "<item id=\"$extra_id\" href=\"$extra_href\" media-type=\"$extra_type\"/>"
     }
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Big Book</dc:title><!--$pad--></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/>$extra_item</manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
     let words = padding(chapter_pad)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p>Small words.</p><!--$words--></body></html>",
         .Deflated)
     if !extra_id.is_empty() {
         let blob = padding(extra_pad)
-        let _ = epub.testsupport.add_entry(mut archive,
+        let _ = ebook.testsupport.add_entry(mut archive,
             "EPUB/$extra_href", blob, .Deflated)
     }
     archive
@@ -306,7 +306,7 @@ test "nested contents keep every level in order" {
     ncx.push("</navPoint>")
     ncx.push("<navPoint id=\"f\"><navLabel><text>Two</text></navLabel><content src=\"ch2.xhtml\"/></navPoint>")
     ncx.push("</navMap></ncx>")
-    let toc = parse_toc_ncx(epub.internal.parse_xml(ncx), "EPUB/toc.ncx")
+    let toc = parse_toc_ncx(ebook.internal.parse_xml(ncx), "EPUB/toc.ncx")
     assert toc.len() == 6
     assert toc[0].label == "One" && toc[0].depth == 0
     assert toc[0].href == "EPUB/ch1.xhtml"
@@ -320,12 +320,12 @@ test "nested contents keep every level in order" {
 
 priv fn book_archive(opf: str, chapter: str) -> Vec<u8> {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf", opf, .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml", chapter, .Deflated)
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/content.opf", opf, .Deflated)
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml", chapter, .Deflated)
     archive.to_bytes()
 }
 
@@ -337,7 +337,7 @@ test "a spine place keeps its step past missing chapters" {
     assert book.ok && book.chapters.len() == 2
     assert book.chapters[0].cfi == "epubcfi(/6/4!/4)"
     assert book.chapters[1].cfi == "epubcfi(/6/6!/4)"
-    let found = epub.search.in_book(bytes, "words", 10)
+    let found = ebook.search.in_book(bytes, "words", 10)
     assert found.total == 2
     assert found.results[0].cfi.starts_with("epubcfi(/6/4!")
     assert found.results[1].cfi.starts_with("epubcfi(/6/6!")
@@ -345,8 +345,8 @@ test "a spine place keeps its step past missing chapters" {
 
 test "an older encoding opens instead of blanking" {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
     let opf = std.bytes.of_str(
@@ -356,7 +356,7 @@ test "an older encoding opens instead of blanking" {
         "</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>") {
         opf.push(b)
     }
-    let _ = epub.testsupport.add_entry_bytes(mut archive,
+    let _ = ebook.testsupport.add_entry_bytes(mut archive,
         "EPUB/content.opf", opf, .Deflated)
     let chapter = std.bytes.of_str(
         "<html><body><p>Le caf")
@@ -364,7 +364,7 @@ test "an older encoding opens instead of blanking" {
     for b in std.bytes.of_str(" ouvre.</p></body></html>") {
         chapter.push(b)
     }
-    let _ = epub.testsupport.add_entry_bytes(mut archive,
+    let _ = ebook.testsupport.add_entry_bytes(mut archive,
         "EPUB/ch1.xhtml", chapter, .Deflated)
     let book = open(archive.to_bytes())
     assert book.ok
@@ -375,14 +375,14 @@ test "an older encoding opens instead of blanking" {
 
 test "the package path is read the way it is written" {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/decoy.pdf\" media-type=\"application/pdf\"/><rootfile full-path=\"/EPUB/my%20book.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/my book.opf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/my book.opf",
         "<package><metadata><dc:title>Spaced</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p>Words</p></body></html>", .Deflated)
     let book = open(archive.to_bytes())
     assert book.ok && book.title == "Spaced"
@@ -402,17 +402,17 @@ test "a collection does not rename the book" {
 
 test "an unnamed nav does not steal the contents" {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Navs</dc:title></metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/nav.xhtml",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/nav.xhtml",
         "<html><body><nav><ol><li><a href=\"ch1.xhtml\">Wrong list</a></li></ol></nav><nav epub:type=\"toc\"><ol><li><a href=\"#top\">Contents top</a></li><li><a href=\"ch1.xhtml\">Right list</a></li></ol></nav></body></html>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p>Words</p></body></html>", .Deflated)
     let book = open(archive.to_bytes())
     assert book.ok
@@ -424,11 +424,11 @@ test "an unnamed nav does not steal the contents" {
 
 test "raw_entry reads chapter text and binary resources directly" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    assert ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Raw Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"pic\" href=\"pic.png\" media-type=\"image/png\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
     let chap = std.bytes.of_str("<html><body><p>Le caf")
@@ -436,8 +436,8 @@ test "raw_entry reads chapter text and binary resources directly" {
     for b in std.bytes.of_str(".</p></body></html>") {
         chap.push(b)
     }
-    assert epub.testsupport.add_entry_bytes(mut archive, "EPUB/ch1.xhtml", chap, .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/pic.png", "raw png bytes", .Stored)
+    assert ebook.testsupport.add_entry_bytes(mut archive, "EPUB/ch1.xhtml", chap, .Deflated)
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/pic.png", "raw png bytes", .Stored)
     let bytes = archive.to_bytes()
 
     let ch_expected = chapter_at(bytes, 0)
@@ -494,20 +494,20 @@ test "raw_entry unscrambles idpf and adobe fonts using open_index metadata" {
         ("http://ns.adobe.com/pdf/enc#RC", "adobe"),
     ] {
         let archive = zip.Archive.new()
-        assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-        assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        assert ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+        assert ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
             "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
             .Deflated)
-        assert epub.testsupport.add_entry(mut archive, "META-INF/encryption.xml",
+        assert ebook.testsupport.add_entry(mut archive, "META-INF/encryption.xml",
             "<encryption xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\"><enc:EncryptedData><enc:EncryptionMethod Algorithm=\"${pair.0}\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/font.woff2\"/></enc:CipherData></enc:EncryptedData></encryption>",
             .Deflated)
-        assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        assert ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
             "<package unique-identifier=\"id\"><metadata><dc:identifier id=\"id\">$ident</dc:identifier><dc:title>Font Book</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"f\" href=\"font.woff2\" media-type=\"font/woff2\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
             .Deflated)
-        assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+        assert ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
             "<html><body><p>Font test</p></body></html>", .Deflated)
-        let scrambled_bytes = epub.fonts.unscramble(font, pair.1, ident)
-        assert epub.testsupport.add_entry_bytes(mut archive, "EPUB/font.woff2", scrambled_bytes, .Deflated)
+        let scrambled_bytes = ebook.fonts.unscramble(font, pair.1, ident)
+        assert ebook.testsupport.add_entry_bytes(mut archive, "EPUB/font.woff2", scrambled_bytes, .Deflated)
         let bytes = archive.to_bytes()
 
         let index = open_index(bytes)
@@ -532,12 +532,12 @@ test "raw_entry unscrambles idpf and adobe fonts using open_index metadata" {
 
 test "cbz opens with natural page ordering and skips macOS junk" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "page10.png", "p10", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "__MACOSX/._page1.png", "junk", .Stored)
-    assert epub.testsupport.add_entry(mut archive, ".hidden.jpg", "hidden", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "notes/readme.txt", "readme", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "page2.png", "p2", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "page1.png", "p1", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "page10.png", "p10", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "__MACOSX/._page1.png", "junk", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, ".hidden.jpg", "hidden", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "notes/readme.txt", "readme", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "page2.png", "p2", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "page1.png", "p1", .Stored)
     let book = open(archive.to_bytes())
     assert book.ok
     assert book.layout == "fixed"
@@ -558,9 +558,9 @@ test "cbz opens with natural page ordering and skips macOS junk" {
 
 test "cbz reads ComicInfo.xml metadata and rtl manga direction" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "Vol1/002.jpg", "two", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "Vol1/001.jpg", "one", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "Vol1/ComicInfo.xml",
+    assert ebook.testsupport.add_entry(mut archive, "Vol1/002.jpg", "two", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "Vol1/001.jpg", "one", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "Vol1/ComicInfo.xml",
         "<ComicInfo><Title>Akira</Title><Writer>Katsuhiro Otomo</Writer><Summary>Neo-Tokyo.</Summary><Publisher>Kodansha</Publisher><LanguageISO>ja</LanguageISO><Manga>YesAndRightToLeft</Manga></ComicInfo>",
         .Deflated)
     let book = open_index(archive.to_bytes())
@@ -576,8 +576,8 @@ test "cbz reads ComicInfo.xml metadata and rtl manga direction" {
 
     // Fallback title to shared folder when no ComicInfo.xml
     let archive2 = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive2, "My Manga/ch2/p1.webp", "a", .Stored)
-    assert epub.testsupport.add_entry(mut archive2, "My Manga/ch10/p1.webp", "b", .Stored)
+    assert ebook.testsupport.add_entry(mut archive2, "My Manga/ch2/p1.webp", "a", .Stored)
+    assert ebook.testsupport.add_entry(mut archive2, "My Manga/ch10/p1.webp", "b", .Stored)
     let book2 = open_index(archive2.to_bytes())
     assert book2.ok
     assert book2.title == "My Manga"
@@ -587,8 +587,8 @@ test "cbz reads ComicInfo.xml metadata and rtl manga direction" {
 
 test "cbz works with open_index, chapter_at, resource_at, raw_entry, locations, and search" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "p1?a#b&\"c\".png", "img1bytes", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "p2.jpg", "img2bytes", .Deflated)
+    assert ebook.testsupport.add_entry(mut archive, "p1?a#b&\"c\".png", "img1bytes", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "p2.jpg", "img2bytes", .Deflated)
     let bytes = archive.to_bytes()
 
     let index = open_index(bytes)
@@ -620,18 +620,18 @@ test "cbz works with open_index, chapter_at, resource_at, raw_entry, locations, 
     assert raw.size == 9
     assert raw.data == res.resource.data
 
-    let locs = epub.locations.list(bytes)
+    let locs = ebook.locations.list(bytes)
     assert locs.ok && locs.total_chars == 0 && locs.locations.len() == 1
-    let loc = epub.locations.locate(bytes, 5000, "")
+    let loc = ebook.locations.locate(bytes, 5000, "")
     assert loc.ok && loc.chapter == 0
-    let found = epub.search.in_book(bytes, "test", 10)
+    let found = ebook.search.in_book(bytes, "test", 10)
     assert found.ok && found.total == 0
 }
 
 test "plain zip without container.xml or images still returns not_a_book" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "notes.txt", "just plain text", .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "ComicInfo.xml", "<ComicInfo><Title>No Images</Title></ComicInfo>", .Deflated)
+    assert ebook.testsupport.add_entry(mut archive, "notes.txt", "just plain text", .Deflated)
+    assert ebook.testsupport.add_entry(mut archive, "ComicInfo.xml", "<ComicInfo><Title>No Images</Title></ComicInfo>", .Deflated)
     let book = open(archive.to_bytes())
     assert !book.ok && book.error == "not_a_book"
 }
@@ -658,19 +658,19 @@ test "parameterized css and font media types still enforce caps" {
 
 test "raw_entry refuses drm-locked books" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    assert ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "META-INF/encryption.xml",
+    assert ebook.testsupport.add_entry(mut archive, "META-INF/encryption.xml",
         "<encryption xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\" xmlns:enc=\"http://www.w3.org/2001/04/xmlenc#\"><enc:EncryptedData><enc:EncryptionMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#aes128-cbc\"/><enc:CipherData><enc:CipherReference URI=\"EPUB/ch1.xhtml\"/></enc:CipherData></enc:EncryptedData></encryption>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Locked</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"p1\" href=\"pic.png\" media-type=\"image/png\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><body><p>Secret</p></body></html>", .Deflated)
-    assert epub.testsupport.add_entry(mut archive, "EPUB/pic.png", "secret-png", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/pic.png", "secret-png", .Stored)
     let bytes = archive.to_bytes()
 
     let ch = raw_entry(bytes, RawEntryRequest {
@@ -686,12 +686,12 @@ test "raw_entry refuses drm-locked books" {
 
 test "cbz normalizes dot-slash paths and rejects traversal entries" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "./page1.png", "dot-slash-img", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "vol1/./02.png", "mid-dot-img", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "../evil.png", "evil", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "a/../b.png", "evil2", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "/abs.png", "abs", .Stored)
-    assert epub.testsupport.add_entry(mut archive, "bad\\slash.png", "bs", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "./page1.png", "dot-slash-img", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "vol1/./02.png", "mid-dot-img", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "../evil.png", "evil", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "a/../b.png", "evil2", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "/abs.png", "abs", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "bad\\slash.png", "bs", .Stored)
     let bytes = archive.to_bytes()
 
     let index = open_index(bytes)
@@ -725,16 +725,16 @@ test "cbz normalizes dot-slash paths and rejects traversal entries" {
 
     // A CBZ with only traversal paths must return not_a_book.
     let bad = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut bad, "../evil.png", "evil", .Stored)
-    assert epub.testsupport.add_entry(mut bad, "a/../b.png", "evil2", .Stored)
+    assert ebook.testsupport.add_entry(mut bad, "../evil.png", "evil", .Stored)
+    assert ebook.testsupport.add_entry(mut bad, "a/../b.png", "evil2", .Stored)
     let bad_book = open(bad.to_bytes())
     assert !bad_book.ok && bad_book.error == "not_a_book"
 }
 
 test "cbz prevents synthetic chapter spoofing via .lembar-cbz namespace" {
     let archive = zip.Archive.new()
-    assert epub.testsupport.add_entry(mut archive, "page1.png", "real-img", .Stored)
-    assert epub.testsupport.add_entry(mut archive, ".lembar-cbz-page-0001.xhtml",
+    assert ebook.testsupport.add_entry(mut archive, "page1.png", "real-img", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, ".lembar-cbz-page-0001.xhtml",
         "<html><body><script>evil()</script><p>Hijacked</p></body></html>", .Stored)
     let bytes = archive.to_bytes()
 
@@ -764,7 +764,7 @@ test "cbz caps collected pages at 2000" {
     let archive = zip.Archive.new()
     for i in 0..2005 {
         let p = pad4(i)
-        assert epub.testsupport.add_entry(mut archive, "p$p.png", "x", .Stored)
+        assert ebook.testsupport.add_entry(mut archive, "p$p.png", "x", .Stored)
     }
     let book = open_index(archive.to_bytes())
     assert book.ok

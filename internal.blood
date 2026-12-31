@@ -1,4 +1,4 @@
-namespace epub.internal
+namespace ebook.internal
 
 // Shared plumbing for the epub package: the XML event scan every
 // module reads, path and text helpers, and the chapter-text model

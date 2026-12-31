@@ -1,7 +1,7 @@
-namespace epub.search
+namespace ebook.search
 
 test "search folds capitals and accents" {
-    let bytes = epub.testsupport.small_book_bytes()
+    let bytes = ebook.testsupport.small_book_bytes()
     let reply = in_book(bytes, "cafe", 100)
     assert reply.ok && reply.total == 3
     assert reply.results.len() == 3
@@ -15,7 +15,7 @@ test "search folds capitals and accents" {
 }
 
 test "anchor picks the occurrence near the paragraph hint" {
-    let bytes = epub.testsupport.small_book_bytes()
+    let bytes = ebook.testsupport.small_book_bytes()
     let reply = anchor(bytes, 0, ["cafe"], [2])
     assert reply.ok && reply.anchors.len() == 1
     assert reply.anchors[0].found
@@ -27,7 +27,7 @@ test "anchor picks the occurrence near the paragraph hint" {
 }
 
 test "search and anchor name the whole passage" {
-    let bytes = epub.testsupport.small_book_bytes()
+    let bytes = ebook.testsupport.small_book_bytes()
     let reply = in_book(bytes, "cafe", 100)
     // The body and paragraph ids ride along as assertions, and the
     // range covers exactly the word that was found.
@@ -47,14 +47,14 @@ test "search and anchor name the whole passage" {
 
 test "a passage across inline elements keeps its ends" {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Inline</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><head><title>x</title></head><body><p>Hello <em id=\"x\">brave</em> new world, brave new world.</p></body></html>",
         .Deflated)
     let bytes = archive.to_bytes()
@@ -68,22 +68,22 @@ test "a passage across inline elements keeps its ends" {
     assert reply.results[1].cfi == "epubcfi(/6/2!/4/2/3:12)"
     assert reply.results[1].cfi_range
         == "epubcfi(/6/2!/4/2/3,:12,:21)"
-    assert epub.cfi.compare(
-        epub.cfi.parse(reply.results[0].cfi_range),
-        epub.cfi.parse(reply.results[1].cfi_range)) == -1
+    assert ebook.cfi.compare(
+        ebook.cfi.parse(reply.results[0].cfi_range),
+        ebook.cfi.parse(reply.results[1].cfi_range)) == -1
 }
 
 priv fn one_chapter_book(body: str) -> Vec<u8> {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>One</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
         .Deflated)
     let page = "<html><head><title>x</title></head><body><p>$body</p></body></html>"
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml", page, .Deflated)
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml", page, .Deflated)
     archive.to_bytes()
 }
 
@@ -97,7 +97,7 @@ test "search past wide characters keeps its place" {
     assert reply.results[0].r#match == "café"
     assert reply.results[0].before.contains("😀")
     assert reply.results[0].after.contains("akhir")
-    assert epub.cfi.parse(reply.results[0].cfi_range).ok
+    assert ebook.cfi.parse(reply.results[0].cfi_range).ok
     let anchored = anchor(bytes, 0, ["café"], [1])
     assert anchored.anchors[0].found
     assert anchored.anchors[0].cfi == reply.results[0].cfi
@@ -121,11 +121,11 @@ test "search a sharp s by one s, two, or its whole name" {
     // The s of "ist" too: three places, none of them empty.
     assert one.total == 3
     assert one.results[1].r#match == "ß"
-    let range = epub.cfi.parse(one.results[1].cfi_range)
+    let range = ebook.cfi.parse(one.results[1].cfi_range)
     assert range.ok
-    assert epub.cfi.compare(
-        epub.cfi.parse(epub.cfi.point_text(range.start)),
-        epub.cfi.parse(epub.cfi.point_text(range.end))) == -1
+    assert ebook.cfi.compare(
+        ebook.cfi.parse(ebook.cfi.point_text(range.start)),
+        ebook.cfi.parse(ebook.cfi.point_text(range.end))) == -1
     let two = in_book(bytes, "ss", 100)
     assert two.total == 1 && two.results[0].r#match == "ß"
     let whole = in_book(bytes, "strasse", 100)

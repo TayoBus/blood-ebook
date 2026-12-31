@@ -1,4 +1,4 @@
-namespace epub.book
+namespace ebook.book
 
 // Opening a book: container, package document, metadata,
 // manifest, spine, contents, landmarks, printed pages, display
@@ -178,11 +178,11 @@ priv fn empty_book(error: str) -> Book {
 // scheme, written as urn:isbn:..., or simply shaped like one.
 priv fn isbn_of(value: str, scheme: str) -> str {
     let v = value.trim()
-    let lv = epub.internal.lower_ascii(v)
+    let lv = ebook.internal.lower_ascii(v)
     if lv.starts_with("urn:isbn:") {
         return v[9..v.len()].trim().clone()
     }
-    if epub.internal.lower_ascii(scheme).contains("isbn") {
+    if ebook.internal.lower_ascii(scheme).contains("isbn") {
         let rest = v.clone()
         if lv.starts_with("isbn") {
             rest = v[4..v.len()].trim().clone()
@@ -266,7 +266,7 @@ priv fn base_media_type(media_type: str) -> str {
     if semi is .Some(at) {
         base = base[0..at].trim().clone()
     }
-    epub.internal.lower_ascii(base)
+    ebook.internal.lower_ascii(base)
 }
 
 priv fn resource_cap(media_type: str) -> u64 {
@@ -274,7 +274,7 @@ priv fn resource_cap(media_type: str) -> u64 {
     if kind == "text/css" {
         return 16777216
     }
-    if epub.fonts.is_font_type(kind) {
+    if ebook.fonts.is_font_type(kind) {
         return 67108864
     }
     536870912
@@ -296,7 +296,7 @@ priv fn entry_text_capped(
     if data.len() == 0 {
         return ""
     }
-    epub.internal.text_of_bytes(data.view_of())
+    ebook.internal.text_of_bytes(data.view_of())
 }
 
 priv fn entry_text(archive: zip.Archive, path: str) -> str {
@@ -308,9 +308,9 @@ priv fn entry_text(archive: zip.Archive, path: str) -> str {
 // list is read on its own; a nav with no name is the contents, the
 // way older books wrote it.
 priv fn parse_nav(
-    events: Vec<epub.internal.Ev>, nav_path: str,
+    events: Vec<ebook.internal.Ev>, nav_path: str,
 ) -> (Vec<TocItem>, Vec<Landmark>, Vec<PageMark>) {
-    let nav_dir = epub.internal.dir_of(nav_path)
+    let nav_dir = ebook.internal.dir_of(nav_path)
     let toc: Vec<TocItem> = []
     // An unnamed nav is the contents only when no nav names
     // itself the contents; a list of links before the real
@@ -331,15 +331,15 @@ priv fn parse_nav(
     let cur_title = ""
     let in_link = false
     for ev in events {
-        let name = epub.internal.lower_ascii(ev.name)
+        let name = ebook.internal.lower_ascii(ev.name)
         if ev.kind == 0 && name == "nav" {
             if section.is_empty() {
-                let t = epub.internal.attr_of(ev, "type")
-                let kind = if epub.internal.has_prop(t, "landmarks") {
+                let t = ebook.internal.attr_of(ev, "type")
+                let kind = if ebook.internal.has_prop(t, "landmarks") {
                     "landmarks"
-                } else if epub.internal.has_prop(t, "page-list") {
+                } else if ebook.internal.has_prop(t, "page-list") {
                     "page-list"
-                } else if epub.internal.has_prop(t, "toc") {
+                } else if ebook.internal.has_prop(t, "toc") {
                     "toc"
                 } else if t.is_empty() {
                     "fallback"
@@ -391,9 +391,9 @@ priv fn parse_nav(
             depth -= 1
         }
         if ev.kind == 0 && name == "a" {
-            cur_href = epub.internal.attr_of(ev, "href")
-            cur_kind = epub.internal.first_token(epub.internal.attr_of(ev, "type"))
-            cur_title = epub.internal.attr_of(ev, "title")
+            cur_href = ebook.internal.attr_of(ev, "href")
+            cur_kind = ebook.internal.first_token(ebook.internal.attr_of(ev, "type"))
+            cur_title = ebook.internal.attr_of(ev, "title")
             cur_label = ""
             in_link = true
         }
@@ -405,8 +405,8 @@ priv fn parse_nav(
             if cur_href.is_empty() || cur_href.contains("://") {
                 continue
             }
-            let label = epub.internal.clean_text(cur_label)
-            let href = epub.internal.resolve_href(
+            let label = ebook.internal.clean_text(cur_label)
+            let href = ebook.internal.resolve_href(
                 nav_dir, nav_path, cur_href)
             if section == "toc" || section == "fallback" {
                 if !label.is_empty() {
@@ -454,8 +454,8 @@ priv struct NcxFrame {
     place: u64,
 }
 
-priv fn parse_toc_ncx(events: Vec<epub.internal.Ev>, ncx_path: str) -> Vec<TocItem> {
-    let ncx_dir = epub.internal.dir_of(ncx_path)
+priv fn parse_toc_ncx(events: Vec<ebook.internal.Ev>, ncx_path: str) -> Vec<TocItem> {
+    let ncx_dir = ebook.internal.dir_of(ncx_path)
     let items: Vec<TocItem> = []
     let frames: Vec<NcxFrame> = []
     let in_label = false
@@ -491,18 +491,18 @@ priv fn parse_toc_ncx(events: Vec<epub.internal.Ev>, ncx_path: str) -> Vec<TocIt
         if (ev.kind == 2 || ev.kind == 0) && ev.name == "content"
             && frames.len() > 0 {
             frames[frames.len() - 1].src
-                = epub.internal.attr_of(ev, "src")
+                = ebook.internal.attr_of(ev, "src")
         }
         if ev.kind == 1 && ev.name == "navPoint"
             && frames.len() > 0 {
             let frame = (try frames.pop()).ok()
             if frame is .Some(done) {
-                let label = epub.internal.clean_text(done.label)
+                let label = ebook.internal.clean_text(done.label)
                 if !label.is_empty() && !done.src.is_empty()
                     && !done.src.contains("://") {
                     items[done.place] = TocItem {
                         label,
-                        href: epub.internal.resolve_href(
+                        href: ebook.internal.resolve_href(
                             ncx_dir, ncx_path, done.src),
                         depth: done.depth,
                     }
@@ -521,8 +521,8 @@ priv fn parse_toc_ncx(events: Vec<epub.internal.Ev>, ncx_path: str) -> Vec<TocIt
 
 // Printed pages from an older contents file: each pageTarget names
 // the printed number and where that page starts.
-priv fn parse_page_list_ncx(events: Vec<epub.internal.Ev>, ncx_path: str) -> Vec<PageMark> {
-    let ncx_dir = epub.internal.dir_of(ncx_path)
+priv fn parse_page_list_ncx(events: Vec<ebook.internal.Ev>, ncx_path: str) -> Vec<PageMark> {
+    let ncx_dir = ebook.internal.dir_of(ncx_path)
     let pages: Vec<PageMark> = []
     let in_list = false
     let in_target = false
@@ -555,16 +555,16 @@ priv fn parse_page_list_ncx(events: Vec<epub.internal.Ev>, ncx_path: str) -> Vec
         }
         if in_target && (ev.kind == 2 || ev.kind == 0)
             && ev.name == "content" {
-            cur_src = epub.internal.attr_of(ev, "src")
+            cur_src = ebook.internal.attr_of(ev, "src")
         }
         if ev.kind == 1 && ev.name == "pageTarget" && in_target {
             in_target = false
-            let label = epub.internal.clean_text(cur_label)
+            let label = ebook.internal.clean_text(cur_label)
             if !label.is_empty() && !cur_src.is_empty()
                 && !cur_src.contains("://") && pages.len() < 20000 {
                 pages.push(PageMark {
                     label,
-                    href: epub.internal.resolve_href(
+                    href: ebook.internal.resolve_href(
                         ncx_dir, ncx_path, cur_src),
                 })
             }
@@ -577,7 +577,7 @@ priv fn parse_page_list_ncx(events: Vec<epub.internal.Ev>, ncx_path: str) -> Vec
 // "1:02.5", "62.5s", "1500ms", "2min", "1h". Answers whole
 // thousandths of a second; a moment we cannot read is 0.
 priv fn clock_ms(value: str) -> u64 {
-    let v = epub.internal.lower_ascii(value.trim())
+    let v = ebook.internal.lower_ascii(value.trim())
     if v.is_empty() {
         return 0
     }
@@ -667,7 +667,7 @@ priv struct CueParts {
 // outside the book are left behind; the chapter simply reads
 // without them.
 priv fn parse_narration(
-    events: Vec<epub.internal.Ev>, smil_dir: str,
+    events: Vec<ebook.internal.Ev>, smil_dir: str,
 ) -> Vec<NarrationCue> {
     let cues: Vec<NarrationCue> = []
     let open: Vec<CueParts> = []
@@ -694,24 +694,24 @@ priv fn parse_narration(
                 })
             }
             let at = open.len() - 1
-            let src = epub.internal.attr_of(ev, "src").trim()
+            let src = ebook.internal.attr_of(ev, "src").trim()
             if !src.is_empty() && !src.contains("://") {
-                let split = epub.internal.split_fragment(src)
+                let split = ebook.internal.split_fragment(src)
                 if ev.name == "text" {
-                    open[at].text_href = epub.internal.resolve(smil_dir, split.0)
+                    open[at].text_href = ebook.internal.resolve(smil_dir, split.0)
                     let frag = split.1
-                    open[at].fragment = epub.internal.percent_decode(
+                    open[at].fragment = ebook.internal.percent_decode(
                         if frag.starts_with("#") {
                             frag[1..frag.len()].clone()
                         } else {
                             frag.clone()
                         })
                 } else {
-                    open[at].audio = epub.internal.resolve(smil_dir, split.0)
+                    open[at].audio = ebook.internal.resolve(smil_dir, split.0)
                     open[at].begin_ms = clock_ms(
-                        epub.internal.attr_of(ev, "clipBegin"))
+                        ebook.internal.attr_of(ev, "clipBegin"))
                     open[at].end_ms = clock_ms(
-                        epub.internal.attr_of(ev, "clipEnd"))
+                        ebook.internal.attr_of(ev, "clipEnd"))
                 }
             }
             if !open[at].spoken && !open[at].text_href.is_empty()
@@ -736,9 +736,9 @@ priv fn parse_narration(
 priv fn display_options_fixed(source: str) -> bool {
     let cur_name = ""
     let cur_text = ""
-    for ev in epub.internal.parse_xml(source) {
+    for ev in ebook.internal.parse_xml(source) {
         if ev.kind == 0 && ev.name == "option" {
-            cur_name = epub.internal.lower_ascii(epub.internal.attr_of(ev, "name").trim())
+            cur_name = ebook.internal.lower_ascii(ebook.internal.attr_of(ev, "name").trim())
             cur_text = ""
         }
         if ev.kind == 3 && cur_name == "fixed-layout" {
@@ -746,7 +746,7 @@ priv fn display_options_fixed(source: str) -> bool {
         }
         if ev.kind == 1 && ev.name == "option" {
             if cur_name == "fixed-layout"
-                && epub.internal.lower_ascii(cur_text.trim()) == "true" {
+                && ebook.internal.lower_ascii(cur_text.trim()) == "true" {
                 return true
             }
             cur_name = ""
@@ -851,7 +851,7 @@ priv fn infer_media_type(path: str, scheme: str) -> str {
     if scheme == "idpf" || scheme == "adobe" {
         return "font/ttf"
     }
-    let lo = epub.internal.lower_ascii(path.trim())
+    let lo = ebook.internal.lower_ascii(path.trim())
     if lo.ends_with(".css") {
         return "text/css"
     }
@@ -890,8 +890,8 @@ pub struct RawEntryRequest {
     pub identifier: str,
 }
 
-priv fn check_encryption(archive: zip.Archive) -> (bool, Vec<epub.fonts.Scrambled>) {
-    let scrambled: Vec<epub.fonts.Scrambled> = []
+priv fn check_encryption(archive: zip.Archive) -> (bool, Vec<ebook.fonts.Scrambled>) {
+    let scrambled: Vec<ebook.fonts.Scrambled> = []
     if archive.find("META-INF/encryption.xml") is .Some(_) {
         let encryption_data = entry_bytes_capped(
             archive, "META-INF/encryption.xml", 33554432)
@@ -908,9 +908,9 @@ priv fn check_encryption(archive: zip.Archive) -> (bool, Vec<epub.fonts.Scramble
             // stays locked.
             return (false, [])
         }
-        let encryption = epub.internal.text_of_bytes(
+        let encryption = ebook.internal.text_of_bytes(
             encryption_data.view_of())
-        let parsed = epub.fonts.parse_scrambled(encryption)
+        let parsed = ebook.fonts.parse_scrambled(encryption)
         if !parsed.1 {
             return (false, [])
         }
@@ -981,7 +981,7 @@ pub fn raw_entry(data: [u8], req: RawEntryRequest) -> RawEntryReply {
         let text = if bytes.len() == 0 {
             ""
         } else {
-            epub.internal.text_of_bytes(bytes.view_of())
+            ebook.internal.text_of_bytes(bytes.view_of())
         }
         return RawEntryReply {
             ok: true, error: "", text, data: "", size: bytes.len(),
@@ -1006,7 +1006,7 @@ pub fn raw_entry(data: [u8], req: RawEntryRequest) -> RawEntryReply {
             return empty_raw_entry("not_found")
         }
         if req.scheme == "idpf" || req.scheme == "adobe" {
-            bytes = epub.fonts.unscramble(bytes, req.scheme, req.identifier)
+            bytes = ebook.fonts.unscramble(bytes, req.scheme, req.identifier)
         }
         return RawEntryReply {
             ok: true,
@@ -1062,7 +1062,7 @@ priv struct ComicInfo {
 }
 
 priv fn image_media_type(path: str) -> str {
-    let lo = epub.internal.lower_ascii(path.trim())
+    let lo = ebook.internal.lower_ascii(path.trim())
     if lo.ends_with(".jpg") || lo.ends_with(".jpeg") {
         return "image/jpeg"
     }
@@ -1112,11 +1112,11 @@ priv fn is_comic_info_path(clean_path: str) -> (bool, bool) {
         return (false, false)
     }
     let parts = clean_path.split("/")
-    if parts.len() == 1 && epub.internal.lower_ascii(parts[0]) == "comicinfo.xml" {
+    if parts.len() == 1 && ebook.internal.lower_ascii(parts[0]) == "comicinfo.xml" {
         return (true, true)
     }
     if parts.len() == 2 && !parts[0].is_empty() && !parts[0].starts_with(".")
-        && epub.internal.lower_ascii(parts[1]) == "comicinfo.xml" {
+        && ebook.internal.lower_ascii(parts[1]) == "comicinfo.xml" {
         return (true, false)
     }
     (false, false)
@@ -1259,8 +1259,8 @@ priv fn parse_comic_info(source: str) -> ComicInfo {
     let stack: Vec<str> = []
     let cur_field = ""
     let cur_text = ""
-    for ev in epub.internal.parse_xml(source) {
-        let name = epub.internal.lower_ascii(ev.name)
+    for ev in ebook.internal.parse_xml(source) {
+        let name = ebook.internal.lower_ascii(ev.name)
         if ev.kind == 0 {
             let parent = if stack.len() > 0 {
                 stack[stack.len() - 1].clone()
@@ -1300,7 +1300,7 @@ priv fn parse_comic_info(source: str) -> ComicInfo {
                 let _ = (try stack.pop()).ok() ?? ""
             }
             if !cur_field.is_empty() && stack.len() < 2 {
-                let val = epub.internal.clean_text(cur_text)
+                let val = ebook.internal.clean_text(cur_text)
                 if !val.is_empty() {
                     if cur_field == "title" && info.title.is_empty() {
                         info.title = val
@@ -1470,7 +1470,7 @@ priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
         info.penciller.clone()
     }
 
-    let manga_lo = epub.internal.lower_ascii(info.manga)
+    let manga_lo = ebook.internal.lower_ascii(info.manga)
     let direction = if manga_lo == "yes" || manga_lo == "yesandrighttoleft" {
         "rtl"
     } else {
@@ -1586,19 +1586,19 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     }
     let opf_path = ""
     let first_path = ""
-    for ev in epub.internal.parse_xml(container) {
+    for ev in ebook.internal.parse_xml(container) {
         if ev.name == "rootfile" {
-            let written = epub.internal.attr_of(ev, "full-path")
+            let written = ebook.internal.attr_of(ev, "full-path")
             if written.is_empty() {
                 continue
             }
-            let path = epub.internal.resolve("", written)
+            let path = ebook.internal.resolve("", written)
             if first_path.is_empty() {
                 first_path = path.clone()
             }
             // A container can name other renditions beside the
             // book; the package document is the one that says so.
-            let kind = epub.internal.attr_of(ev, "media-type")
+            let kind = ebook.internal.attr_of(ev, "media-type")
             if kind.is_empty()
                 || kind == "application/oebps-package+xml" {
                 opf_path = path
@@ -1616,7 +1616,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     if opf.is_empty() {
         return empty_book("not_a_book")
     }
-    let base = epub.internal.dir_of(opf_path)
+    let base = ebook.internal.dir_of(opf_path)
     let title = ""
     let creators: Vec<str> = []
     let language = ""
@@ -1654,7 +1654,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     let field_scheme = ""
     let field_event = ""
     let opf_stack: Vec<str> = []
-    for ev in epub.internal.parse_xml(opf) {
+    for ev in ebook.internal.parse_xml(opf) {
         let in_collection = for anc in opf_stack {
             if anc == "collection" {
                 break true
@@ -1686,62 +1686,62 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                 field = ev.name.clone()
                 field_text = ""
                 field_depth = 1
-                field_id = epub.internal.attr_of(ev, "id")
-                field_scheme = epub.internal.attr_of(ev, "scheme")
-                field_event = epub.internal.attr_of(ev, "event")
+                field_id = ebook.internal.attr_of(ev, "id")
+                field_scheme = ebook.internal.attr_of(ev, "scheme")
+                field_event = ebook.internal.attr_of(ev, "event")
             }
             if ev.name == "package" {
-                unique_id = epub.internal.attr_of(ev, "unique-identifier")
+                unique_id = ebook.internal.attr_of(ev, "unique-identifier")
             }
             if ev.name == "item" {
                 items.push(Item {
-                    id: epub.internal.attr_of(ev, "id"),
-                    href: epub.internal.resolve(base, epub.internal.attr_of(ev, "href")),
-                    media_type: epub.internal.attr_of(ev, "media-type"),
-                    properties: epub.internal.attr_of(ev, "properties"),
-                    media_overlay: epub.internal.attr_of(ev, "media-overlay"),
+                    id: ebook.internal.attr_of(ev, "id"),
+                    href: ebook.internal.resolve(base, ebook.internal.attr_of(ev, "href")),
+                    media_type: ebook.internal.attr_of(ev, "media-type"),
+                    properties: ebook.internal.attr_of(ev, "properties"),
+                    media_overlay: ebook.internal.attr_of(ev, "media-overlay"),
                 })
             }
             if ev.name == "spine" {
-                ncx_id = epub.internal.attr_of(ev, "toc")
-                let dir = epub.internal.attr_of(ev, "page-progression-direction")
+                ncx_id = ebook.internal.attr_of(ev, "toc")
+                let dir = ebook.internal.attr_of(ev, "page-progression-direction")
                 if dir == "rtl" {
                     direction = "rtl"
                 }
             }
             if ev.name == "itemref" {
-                spine.push((epub.internal.attr_of(ev, "idref"), epub.internal.attr_of(ev, "linear") != "no", epub.internal.attr_of(ev, "media-overlay")))
+                spine.push((ebook.internal.attr_of(ev, "idref"), ebook.internal.attr_of(ev, "linear") != "no", ebook.internal.attr_of(ev, "media-overlay")))
             }
             if ev.name == "reference" {
                 // The older guide: the same shortcuts landmarks name.
-                let href = epub.internal.attr_of(ev, "href")
+                let href = ebook.internal.attr_of(ev, "href")
                 if !href.is_empty() && !href.contains("://")
                     && guide.len() < 200 {
                     guide.push(Landmark {
-                        kind: epub.internal.first_token(epub.internal.attr_of(ev, "type")),
-                        label: epub.internal.clean_text(epub.internal.attr_of(ev, "title")),
-                        href: epub.internal.resolve_href(base, opf_path, href),
+                        kind: ebook.internal.first_token(ebook.internal.attr_of(ev, "type")),
+                        label: ebook.internal.clean_text(ebook.internal.attr_of(ev, "title")),
+                        href: ebook.internal.resolve_href(base, opf_path, href),
                     })
                 }
             }
             if ev.name == "meta" && !in_collection {
-                cur_meta_prop = epub.internal.attr_of(ev, "property")
-                cur_meta_refines = epub.internal.attr_of(ev, "refines")
+                cur_meta_prop = ebook.internal.attr_of(ev, "property")
+                cur_meta_refines = ebook.internal.attr_of(ev, "refines")
                 cur_meta_scoped = true
-                if epub.internal.attr_of(ev, "name") == "cover" {
-                    cover_id = epub.internal.attr_of(ev, "content")
+                if ebook.internal.attr_of(ev, "name") == "cover" {
+                    cover_id = ebook.internal.attr_of(ev, "content")
                 }
                 if cur_meta_refines.is_empty()
-                    && !epub.internal.attr_of(ev, "content").is_empty() {
+                    && !ebook.internal.attr_of(ev, "content").is_empty() {
                     // Older books write these as name/content
                     // pairs, and some write property/content;
                     // either spelling counts, closed or not.
                     let meta_name = if cur_meta_prop.is_empty() {
-                        epub.internal.attr_of(ev, "name")
+                        ebook.internal.attr_of(ev, "name")
                     } else {
                         cur_meta_prop.clone()
                     }
-                    let meta_value = epub.internal.attr_of(ev, "content").trim()
+                    let meta_value = ebook.internal.attr_of(ev, "content").trim()
                     if meta_name == "dcterms:modified" && modified.is_empty() {
                         modified = meta_value.clone()
                     }
@@ -1797,7 +1797,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                     field_depth -= 1
                 }
                 if field_depth == 0 {
-                    let text = epub.internal.clean_text(field_text)
+                    let text = ebook.internal.clean_text(field_text)
                     if field == "title" && title.is_empty() && !text.is_empty() {
                         title = text.clone()
                     }
@@ -1915,7 +1915,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         for item in items {
             if item.href == entry.path {
                 matched_any = true
-                if !epub.fonts.is_font_type(item.media_type) {
+                if !ebook.fonts.is_font_type(item.media_type) {
                     all_font = false
                 }
             }
@@ -1938,18 +1938,18 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     let budget: u64 = 268435456
     for i in 0..items.len() {
         let item = items[i]
-        if epub.internal.has_prop(item.properties, "cover-image")
+        if ebook.internal.has_prop(item.properties, "cover-image")
             || (!cover_id.is_empty() && item.id == cover_id) {
             cover = item.href.clone()
         }
-        if epub.internal.has_prop(item.properties, "nav") {
+        if ebook.internal.has_prop(item.properties, "nav") {
             nav_item = .Some(i)
         }
         let mt = item.media_type
         let mt_lo = base_media_type(mt)
         let wanted = mt_lo.starts_with("image/") || mt_lo.starts_with("audio/")
             || mt_lo.starts_with("video/") || mt_lo == "text/css"
-            || epub.fonts.is_font_type(mt)
+            || ebook.fonts.is_font_type(mt)
         if !mode.resource.is_empty() {
             // One resource asked for by path: whole, whatever its
             // size, a scrambled font unscrambled.
@@ -1959,7 +1959,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                     archive, item.href, resource_cap(mt))
                 for entry in scrambled {
                     if entry.path == item.href {
-                        bytes = epub.fonts.unscramble(bytes, entry.scheme, identifier)
+                        bytes = ebook.fonts.unscramble(bytes, entry.scheme, identifier)
                     }
                 }
                 if bytes.len() > 0 {
@@ -1994,7 +1994,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                 let bytes = entry_bytes_capped(archive, item.href, allowed)
                 for entry in scrambled {
                     if entry.path == item.href {
-                        bytes = epub.fonts.unscramble(bytes, entry.scheme, identifier)
+                        bytes = ebook.fonts.unscramble(bytes, entry.scheme, identifier)
                     }
                 }
                 if bytes.len() > 0 && bytes.len() <= allowed {
@@ -2016,7 +2016,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     // still wants its title from the contents.
     if mode.resource.is_empty() && nav_item is .Some(ni) {
         let nav_text = entry_text(archive, items[ni].href)
-        let lists = parse_nav(epub.internal.parse_xml(nav_text), items[ni].href)
+        let lists = parse_nav(ebook.internal.parse_xml(nav_text), items[ni].href)
         toc = lists.0
         landmarks = lists.1
         page_list = lists.2
@@ -2027,7 +2027,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         let idx = by_id.lookup(ncx_id)
         if idx is .Some(ni) {
             let ncx_text = entry_text(archive, items[ni].href)
-            let ncx_events = epub.internal.parse_xml(ncx_text)
+            let ncx_events = ebook.internal.parse_xml(ncx_text)
             if toc.len() == 0 {
                 toc = parse_toc_ncx(ncx_events, items[ni].href)
             }
@@ -2069,7 +2069,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             }
             let chap_title = ""
             for t in toc {
-                if epub.internal.split_fragment(t.href).0 == item.href {
+                if ebook.internal.split_fragment(t.href).0 == item.href {
                     chap_title = t.label.clone()
                     break
                 }
@@ -2112,8 +2112,8 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             let words: u64 = 0
             let root_path = "/4"
             if mode.words {
-                let shown = epub.internal.chapter_text(html)
-                words = epub.internal.count_words(shown.display)
+                let shown = ebook.internal.chapter_text(html)
+                words = ebook.internal.count_words(shown.display)
                 root_path = shown.root_path.clone()
             }
             total_words += words
@@ -2134,8 +2134,8 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                     let smil_text = entry_text(archive, smil.href)
                     if !smil_text.is_empty() {
                         narration = parse_narration(
-                            epub.internal.parse_xml(smil_text),
-                            epub.internal.dir_of(smil.href))
+                            ebook.internal.parse_xml(smil_text),
+                            ebook.internal.dir_of(smil.href))
                     }
                 }
             }

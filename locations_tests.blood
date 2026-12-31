@@ -1,7 +1,7 @@
-namespace epub.locations
+namespace ebook.locations
 
 test "regular places climb from nought to the whole book" {
-    let bytes = epub.testsupport.long_book_bytes()
+    let bytes = ebook.testsupport.long_book_bytes()
     let reply = list(bytes)
     assert reply.ok
     assert reply.step_chars == 1500
@@ -16,20 +16,20 @@ test "regular places climb from nought to the whole book" {
         let place = reply.locations[i]
         // Every place name is well formed by the same parser the
         // "cfi" command answers with.
-        assert epub.cfi.parse(place.cfi).ok
-        assert epub.cfi.reply(place.cfi, "").valid
+        assert ebook.cfi.parse(place.cfi).ok
+        assert ebook.cfi.reply(place.cfi, "").valid
         if i > 0 {
             let prev = reply.locations[i - 1]
             assert place.chars > prev.chars
             assert place.percent_bp > prev.percent_bp
             assert place.chapter >= prev.chapter
             assert place.chars - prev.chars <= 1500
-            assert epub.cfi.compare(
-                epub.cfi.parse(prev.cfi), epub.cfi.parse(place.cfi)) == -1
+            assert ebook.cfi.compare(
+                ebook.cfi.parse(prev.cfi), ebook.cfi.parse(place.cfi)) == -1
         }
     }
     // A short book still gets its two ends and nothing between.
-    let small = list(epub.testsupport.small_book_bytes())
+    let small = list(ebook.testsupport.small_book_bytes())
     assert small.ok && small.locations.len() == 2
     assert small.locations[0].percent_bp == 0
     assert small.locations[1].percent_bp == 10000
@@ -37,20 +37,20 @@ test "regular places climb from nought to the whole book" {
 }
 
 test "a percent finds its place, and the place its percent" {
-    let bytes = epub.testsupport.long_book_bytes()
+    let bytes = ebook.testsupport.long_book_bytes()
     let start = locate(bytes, 0, "")
     assert start.ok && start.chapter == 0 && start.percent_bp == 0
-    assert start.chars == 0 && epub.cfi.parse(start.cfi).ok
+    assert start.chars == 0 && ebook.cfi.parse(start.cfi).ok
     let end = locate(bytes, 10000, "")
     assert end.ok && end.chapter == 2 && end.percent_bp == 10000
-    assert end.chars == end.total_chars && epub.cfi.parse(end.cfi).ok
+    assert end.chars == end.total_chars && ebook.cfi.parse(end.cfi).ok
     // Past the end is still the end, never somewhere stranger.
     let past = locate(bytes, 99999, "")
     assert past.ok && past.percent_bp == 10000 && past.cfi == end.cfi
 
     for want in [1000u64, 2500, 5000, 7500, 9000] {
         let there = locate(bytes, want, "")
-        assert there.ok && epub.cfi.parse(there.cfi).ok
+        assert there.ok && ebook.cfi.parse(there.cfi).ok
         let gap = if there.percent_bp > want {
             there.percent_bp - want
         } else {
@@ -77,7 +77,7 @@ test "a percent finds its place, and the place its percent" {
     let chapter = locate(bytes, 0, "epubcfi(/6/4!/4)")
     assert chapter.ok && chapter.chapter == 1
     assert chapter.percent_bp > 3000 && chapter.percent_bp < 3700
-    let found = epub.search.in_book(bytes, "mengalir", 5)
+    let found = ebook.search.in_book(bytes, "mengalir", 5)
     let hit = locate(bytes, 0, found.results[0].cfi_range)
     assert hit.ok && hit.chapter == 0 && hit.percent_bp < 100
     // A name from another book, or no name at all, is refused.
@@ -88,17 +88,17 @@ test "a percent finds its place, and the place its percent" {
 
 priv fn gap_book_bytes() -> Vec<u8> {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Gaps</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c3\" href=\"ch3.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"gone\"/><itemref idref=\"c3\"/></spine></package>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch1.xhtml",
         "<html><head><title>x</title></head><body><p>First words here</p><img src=\"a.png\"/></body></html>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch3.xhtml",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch3.xhtml",
         "<html><head><title>x</title></head><body><p>Third words here</p></body></html>",
         .Deflated)
     archive.to_bytes()
@@ -126,16 +126,16 @@ test "a place that is not in the book is refused" {
 
 test "a book of pictures starts at its first page" {
     let archive = zip.Archive.new()
-    let _ = epub.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
-    let _ = epub.testsupport.add_entry(mut archive, "META-INF/container.xml",
+    let _ = ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    let _ = ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
         "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
         .Deflated)
-    let _ = epub.testsupport.add_entry(mut archive, "EPUB/content.opf",
+    let _ = ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
         "<package><metadata><dc:title>Pictures</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c2\" href=\"ch2.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"c3\" href=\"ch3.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c1\"/><itemref idref=\"c2\"/><itemref idref=\"c3\"/></spine></package>",
         .Deflated)
     for n in 1..4 {
         let page = "<html><head><title>x</title></head><body><img src=\"p$n.png\"/></body></html>"
-        let _ = epub.testsupport.add_entry(mut archive, "EPUB/ch$n.xhtml", page, .Deflated)
+        let _ = ebook.testsupport.add_entry(mut archive, "EPUB/ch$n.xhtml", page, .Deflated)
     }
     let bytes = archive.to_bytes()
     let reply = list(bytes)

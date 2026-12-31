@@ -1,4 +1,4 @@
-namespace epub.testsupport
+namespace ebook.testsupport
 
 // Books the epub tests share, built in memory.
 

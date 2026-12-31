@@ -1,4 +1,4 @@
-namespace epub.cfi
+namespace ebook.cfi
 
 test "a place name parses, ranges, and orders" {
     let point = parse("epubcfi(/6/4[chap01ref]!/4[body01]/10[para05]/3:10)")

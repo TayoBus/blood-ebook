@@ -1,4 +1,4 @@
-namespace epub.locations
+namespace ebook.locations
 
 // Regular places: percent to place and back. A place every
 // 1500 characters of the text as shown (the same step epub.js
@@ -50,18 +50,18 @@ priv fn location_step() -> u64 {
     1500
 }
 
-priv fn book_texts(book: epub.book.Book) -> (Vec<epub.internal.ChapterText>, Vec<u64>, Vec<u64>, u64) {
-    let texts: Vec<epub.internal.ChapterText> = []
+priv fn book_texts(book: ebook.book.Book) -> (Vec<ebook.internal.ChapterText>, Vec<u64>, Vec<u64>, u64) {
+    let texts: Vec<ebook.internal.ChapterText> = []
     let counts: Vec<u64> = []
     // Each chapter's spine step, which parts ways with its
     // place in the list where a spine file is missing.
     let steps: Vec<u64> = []
     let total: u64 = 0
     for c in 0..book.chapters.len() {
-        let text = epub.internal.chapter_text(book.chapters[c].html)
+        let text = ebook.internal.chapter_text(book.chapters[c].html)
         let chars = std.text.char_count(text.display)
         counts.push(chars)
-        steps.push(epub.internal.spine_step_of(
+        steps.push(ebook.internal.spine_step_of(
             book.chapters[c].cfi, (c + 1) * 2))
         total += chars
         texts.push(text)
@@ -99,7 +99,7 @@ priv fn byte_at_char(display: str, want: u64) -> u64 {
 // that ends one chapter and starts the next belongs to the next,
 // except at the very end of the book.
 priv fn cfi_at_char(
-    texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>,
+    texts: Vec<ebook.internal.ChapterText>, counts: Vec<u64>,
     steps: Vec<u64>, target: u64,
 ) -> (u64, str) {
     let before: u64 = 0
@@ -115,7 +115,7 @@ priv fn cfi_at_char(
             }
             let at = byte_at_char(texts[c].display, local)
             let is_end = local >= counts[c] && target > 0
-            return (c, epub.internal.cfi_point_at(
+            return (c, ebook.internal.cfi_point_at(
                 steps[c], texts[c], at, is_end))
         }
         before += counts[c]
@@ -125,7 +125,7 @@ priv fn cfi_at_char(
 
 /// The book's regular places, each with its percent.
 pub fn list(data: [u8]) -> Reply {
-    let book = epub.book.open_with(data, epub.book.Options { resources: false, words: false })
+    let book = ebook.book.open_with(data, ebook.book.Options { resources: false, words: false })
     if !book.ok {
         return Reply {
             ok: false, error: book.error.clone(),
@@ -169,8 +169,8 @@ pub fn list(data: [u8]) -> Reply {
 
 // How much of the shown text one written offset into a run of
 // text accounts for, collapsing whitespace the same way the
-// shown text was made. The mirror of seg_point in epub.internal.
-priv fn seg_shown_at(seg: epub.internal.TextSeg, offset: u64) -> u64 {
+// shown text was made. The mirror of seg_point in ebook.internal.
+priv fn seg_shown_at(seg: ebook.internal.TextSeg, offset: u64) -> u64 {
     let shown: u64 = 0
     let written: u64 = seg.base
     let prev_space = seg.space_before
@@ -180,7 +180,7 @@ priv fn seg_shown_at(seg: epub.internal.TextSeg, offset: u64) -> u64 {
             break
         }
         let d = std.text.decode_char(seg.raw, pos)
-        if epub.internal.is_space_cp(d.c) {
+        if ebook.internal.is_space_cp(d.c) {
             if !prev_space {
                 shown += 1
             }
@@ -198,8 +198,8 @@ priv fn seg_shown_at(seg: epub.internal.TextSeg, offset: u64) -> u64 {
 // How many characters of the whole book come before a named
 // place, or nothing when the name does not belong to this book.
 priv fn point_chars(
-    texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>,
-    steps: Vec<u64>, point: epub.cfi.Point,
+    texts: Vec<ebook.internal.ChapterText>, counts: Vec<u64>,
+    steps: Vec<u64>, point: ebook.cfi.Point,
 ) -> (bool, u64, u64) {
     if point.steps.len() < 2
         || point.steps[0].index != 6
@@ -242,12 +242,12 @@ priv fn point_chars(
         let step = point.steps[i]
         path.push("/${step.index}")
         if !step.id.is_empty() {
-            let id = epub.internal.escape_assertion(step.id)
+            let id = ebook.internal.escape_assertion(step.id)
             path.push("[$id]")
         }
     }
     let text = texts[chapter]
-    let bare = epub.cfi.strip_assertions(path)
+    let bare = ebook.cfi.strip_assertions(path)
     if text.html_root && bare.len() >= 2
         && (bare.starts_with("/2/") || bare.starts_with("/4/")
             || bare == "/2" || bare == "/4") {
@@ -267,7 +267,7 @@ priv fn point_chars(
         let mark_at: u64 = 0
         let held = false
         for mark in text.elements {
-            if epub.cfi.strip_assertions(mark.path) == bare {
+            if ebook.cfi.strip_assertions(mark.path) == bare {
                 mark_at = mark.at
                 held = true
             }
@@ -277,14 +277,14 @@ priv fn point_chars(
         }
         let prefix = "$bare/"
         for seg in text.segs {
-            if epub.cfi.strip_assertions(seg.path).starts_with(prefix) {
+            if ebook.cfi.strip_assertions(seg.path).starts_with(prefix) {
                 let local = std.text.char_count(
-                    epub.internal.char_slice(text.display, 0, seg.at))
+                    ebook.internal.char_slice(text.display, 0, seg.at))
                 return (true, chapter, before + local)
             }
         }
         let local = std.text.char_count(
-            epub.internal.char_slice(text.display, 0, mark_at))
+            ebook.internal.char_slice(text.display, 0, mark_at))
         return (true, chapter, before + local)
     }
     let offset = if point.has_offset {
@@ -296,10 +296,10 @@ priv fn point_chars(
     let have = false
     for i in 0..text.segs.len() {
         let seg = text.segs[i]
-        if epub.cfi.strip_assertions(seg.path) != bare {
+        if ebook.cfi.strip_assertions(seg.path) != bare {
             continue
         }
-        let span = epub.internal.utf16_len(seg.raw)
+        let span = ebook.internal.utf16_len(seg.raw)
         if offset >= seg.base && offset <= seg.base + span {
             chosen = i
             have = true
@@ -314,15 +314,15 @@ priv fn point_chars(
     }
     let seg = text.segs[chosen]
     let at = seg.at + seg_shown_at(seg, offset)
-    let local = std.text.char_count(epub.internal.char_slice(text.display, 0, at))
+    let local = std.text.char_count(ebook.internal.char_slice(text.display, 0, at))
     (true, chapter, before + local)
 }
 
 priv fn chars_at_cfi(
-    texts: Vec<epub.internal.ChapterText>, counts: Vec<u64>,
+    texts: Vec<ebook.internal.ChapterText>, counts: Vec<u64>,
     steps: Vec<u64>, name: str,
 ) -> (bool, u64, u64) {
-    let found = epub.cfi.parse(name)
+    let found = ebook.cfi.parse(name)
     if !found.ok {
         return (false, 0, 0)
     }
@@ -344,7 +344,7 @@ priv fn chars_at_cfi(
 /// book it is. A name that does not belong to the book is
 /// refused.
 pub fn locate(data: [u8], percent_bp: u64, name: str) -> LocateReply {
-    let book = epub.book.open_with(data, epub.book.Options { resources: false, words: false })
+    let book = ebook.book.open_with(data, ebook.book.Options { resources: false, words: false })
     if !book.ok {
         return LocateReply {
             ok: false, error: book.error.clone(), cfi: "", chapter: 0,

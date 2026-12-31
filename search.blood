@@ -1,4 +1,4 @@
-namespace epub.search
+namespace ebook.search
 
 // Finding words in a book, and deciding which occurrence a
 // saved passage is. Capitals and accents do not matter; every
@@ -216,7 +216,7 @@ priv fn fold_text(display: str) -> Folded {
 
 priv fn fold_query(query: str) -> str {
     let collapsed = ""
-    epub.internal.push_collapsed(mut collapsed, query)
+    ebook.internal.push_collapsed(mut collapsed, query)
     fold_text(collapsed.trim()).text
 }
 
@@ -253,7 +253,7 @@ priv fn occurrences(folded: Folded, needle: str) -> Vec<u64> {
 
 priv fn context_before(display: str, from: u64) -> str {
     let start = if from > 180 { from - 180 } else { 0 }
-    let cut = epub.internal.char_slice(display, start, from)
+    let cut = ebook.internal.char_slice(display, start, from)
     // Keep roughly the last 60 characters, like the shell used to.
     let chars = std.text.char_count(cut)
     if chars <= 60 {
@@ -278,7 +278,7 @@ priv fn context_before(display: str, from: u64) -> str {
 
 priv fn context_after(display: str, to: u64) -> str {
     let end = if to + 180 > display.len() { display.len() } else { to + 180 }
-    let cut = epub.internal.char_slice(display, to, end)
+    let cut = ebook.internal.char_slice(display, to, end)
     let chars = std.text.char_count(cut)
     if chars <= 60 {
         if end < display.len() {
@@ -299,7 +299,7 @@ priv fn context_after(display: str, to: u64) -> str {
     "$head…"
 }
 
-priv fn para_at(paras: Vec<epub.internal.ParaMark>, at: u64) -> u64 {
+priv fn para_at(paras: Vec<ebook.internal.ParaMark>, at: u64) -> u64 {
     let para: u64 = 0
     for i in 0..paras.len() {
         if paras[i].at <= at {
@@ -310,21 +310,21 @@ priv fn para_at(paras: Vec<epub.internal.ParaMark>, at: u64) -> u64 {
 }
 
 priv fn cfi_range_at(
-    chapter: u64, text: epub.internal.ChapterText, from: u64, to: u64,
+    chapter: u64, text: ebook.internal.ChapterText, from: u64, to: u64,
 ) -> str {
-    let start = epub.cfi.parse(epub.internal.cfi_point_at(chapter, text, from, false))
-    let end = epub.cfi.parse(epub.internal.cfi_point_at(chapter, text, to, true))
+    let start = ebook.cfi.parse(ebook.internal.cfi_point_at(chapter, text, from, false))
+    let end = ebook.cfi.parse(ebook.internal.cfi_point_at(chapter, text, to, true))
     if !start.ok || !end.ok {
         return ""
     }
-    epub.cfi.range_text(start.start, end.start)
+    ebook.cfi.range_text(start.start, end.start)
 }
 
 /// Find a phrase anywhere in the book. Capitals and
 /// accents do not matter. `limit` caps the answers kept
 /// (0 means 100); `total` counts every occurrence.
 pub fn in_book(data: [u8], query: str, limit: u64) -> Reply {
-    let book = epub.book.open_with(data, epub.book.Options { resources: false, words: false })
+    let book = ebook.book.open_with(data, ebook.book.Options { resources: false, words: false })
     if !book.ok {
         return Reply { ok: false, error: book.error.clone(), total: 0, results: [] }
     }
@@ -337,11 +337,11 @@ pub fn in_book(data: [u8], query: str, limit: u64) -> Reply {
     }
     for c in 0..book.chapters.len() {
         let chapter = book.chapters[c]
-        let text = epub.internal.chapter_text(chapter.html)
+        let text = ebook.internal.chapter_text(chapter.html)
         let folded = fold_text(text.display)
         let hits = occurrences(folded, needle)
         total += hits.len()
-        let spine_step = epub.internal.spine_step_of(
+        let spine_step = ebook.internal.spine_step_of(
             chapter.cfi, (c + 1) * 2)
         for o in 0..hits.len() {
             if results.len() >= cap {
@@ -359,10 +359,10 @@ pub fn in_book(data: [u8], query: str, limit: u64) -> Reply {
                 },
                 occurrence: o,
                 before: context_before(text.display, from),
-                r#match: epub.internal.char_slice(text.display, from, to),
+                r#match: ebook.internal.char_slice(text.display, from, to),
                 after: context_after(text.display, to),
                 para: para_at(text.paras, from),
-                cfi: epub.internal.cfi_point_at(spine_step, text, from, false),
+                cfi: ebook.internal.cfi_point_at(spine_step, text, from, false),
                 cfi_range: cfi_range_at(spine_step, text, from, to),
             })
         }
@@ -378,7 +378,7 @@ pub fn anchor(
 ) -> AnchorsReply {
     // One chapter is asked about, so one chapter is read; the
     // rest of the book stays shut.
-    let reply = epub.book.chapter_at(data, chapter_index)
+    let reply = ebook.book.chapter_at(data, chapter_index)
     if !reply.ok {
         let error = if reply.error == "not_found" {
             "no_chapter"
@@ -387,9 +387,9 @@ pub fn anchor(
         }
         return AnchorsReply { ok: false, error, anchors: [] }
     }
-    let spine_step = epub.internal.spine_step_of(
+    let spine_step = ebook.internal.spine_step_of(
         reply.chapter.cfi, (chapter_index + 1) * 2)
-    let text = epub.internal.chapter_text(reply.chapter.html)
+    let text = ebook.internal.chapter_text(reply.chapter.html)
     let folded = fold_text(text.display)
     let anchors: Vec<Anchor> = []
     for i in 0..quotes.len() {
@@ -423,7 +423,7 @@ pub fn anchor(
             occurrence: chosen,
             occurrences: hits.len(),
             para: para_at(text.paras, from),
-            cfi: epub.internal.cfi_point_at(spine_step, text, from, false),
+            cfi: ebook.internal.cfi_point_at(spine_step, text, from, false),
             cfi_range: cfi_range_at(spine_step, text, from, to),
             before: context_before(text.display, from),
             after: context_after(text.display, to),

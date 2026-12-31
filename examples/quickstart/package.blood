@@ -4,6 +4,6 @@ Package {
     entry: "quickstart.main"
     caps: [.Fs, .Env, .Stdio]
     deps: [
-        Dep { name: "epub", caps: [] }
+        Dep { name: "ebook", caps: [] }
     ]
 }

@@ -1,4 +1,4 @@
-namespace epub.cfi
+namespace ebook.cfi
 
 // Naming a place: EPUB CFI. A place in a book is named the
 // standard way, epubcfi(...): even steps walk child elements (the
@@ -67,7 +67,7 @@ priv fn cfi_number(s: str, at: u64) -> (u64, u64, bool) {
     let first: u32 = 0
     let pos = at
     loop {
-        let cp = epub.internal.cp_at(s, pos)
+        let cp = ebook.internal.cp_at(s, pos)
         if cp < 48 || cp > 57 {
             break
         }
@@ -109,8 +109,8 @@ priv fn assertion_pieces(
         if pos >= s.len() {
             return (pieces, separators, eq_pos, pos, false)
         }
-        let cp = epub.internal.cp_at(s, pos)
-        let clen = epub.internal.char_len_at(s, pos)
+        let cp = ebook.internal.cp_at(s, pos)
+        let clen = ebook.internal.char_len_at(s, pos)
         if cp == 93 {
             pieces.push(cur.clone())
             separators.push(0)
@@ -118,7 +118,7 @@ priv fn assertion_pieces(
             return (pieces, separators, eq_pos, pos + 1, true)
         }
         if cp == 94 {
-            let next = epub.internal.cp_at(s, pos + 1)
+            let next = ebook.internal.cp_at(s, pos + 1)
             if next != 94 && next != 91 && next != 93 && next != 40
                 && next != 41 && next != 44 && next != 59 && next != 61 {
                 return (pieces, separators, eq_pos, pos, false)
@@ -175,7 +175,7 @@ priv fn assertion_params(
             if pos >= name.len() {
                 break
             }
-            let cp = epub.internal.cp_at(name, pos)
+            let cp = ebook.internal.cp_at(name, pos)
             let letter = (cp >= 65 && cp <= 90)
                 || (cp >= 97 && cp <= 122)
             if !letter && !(pos > 0
@@ -187,7 +187,7 @@ priv fn assertion_params(
         if name == "s" && value != "a" && value != "b" {
             return ("", false)
         }
-        let escaped = epub.internal.escape_assertion(value)
+        let escaped = ebook.internal.escape_assertion(value)
         out.push(";$name=$escaped")
     }
     (out, true)
@@ -257,7 +257,7 @@ priv fn cfi_text_assertion(s: str, at: u64) -> (str, u64, bool) {
         }
         if !pieces[i].is_empty() {
             said = true
-            out.push(epub.internal.escape_assertion(pieces[i]))
+            out.push(ebook.internal.escape_assertion(pieces[i]))
         }
     }
     if params_at < pieces.len() {
@@ -284,7 +284,7 @@ priv fn cfi_path(s: str, local: bool) -> (Point, bool) {
         return (point, false)
     }
     let pos: u64 = 0
-    if epub.internal.cp_at(s, 0) == 58 {
+    if ebook.internal.cp_at(s, 0) == 58 {
         if !local {
             return (point, false)
         }
@@ -295,7 +295,7 @@ priv fn cfi_path(s: str, local: bool) -> (Point, bool) {
         point.offset = num.0
         point.has_offset = true
         pos = num.1
-        if epub.internal.cp_at(s, pos) == 91 {
+        if ebook.internal.cp_at(s, pos) == 91 {
             let found = cfi_text_assertion(s, pos)
             if !found.2 {
                 return (point, false)
@@ -310,14 +310,14 @@ priv fn cfi_path(s: str, local: bool) -> (Point, bool) {
             break
         }
         let indirect = false
-        if epub.internal.cp_at(s, pos) == 33 {
+        if ebook.internal.cp_at(s, pos) == 33 {
             if point.steps.len() == 0 && !local {
                 return (point, false)
             }
             indirect = true
             pos += 1
         }
-        if epub.internal.cp_at(s, pos) != 47 {
+        if ebook.internal.cp_at(s, pos) != 47 {
             return (point, false)
         }
         pos += 1
@@ -332,7 +332,7 @@ priv fn cfi_path(s: str, local: bool) -> (Point, bool) {
         }
         let id = ""
         let params = ""
-        if epub.internal.cp_at(s, pos) == 91 {
+        if ebook.internal.cp_at(s, pos) == 91 {
             if index % 2 == 1 {
                 return (point, false)
             }
@@ -351,7 +351,7 @@ priv fn cfi_path(s: str, local: bool) -> (Point, bool) {
             return (point, false)
         }
         point.steps.push(Step { index, id, indirect, params })
-        if epub.internal.cp_at(s, pos) == 58 {
+        if ebook.internal.cp_at(s, pos) == 58 {
             if index % 2 == 0 {
                 return (point, false)
             }
@@ -362,7 +362,7 @@ priv fn cfi_path(s: str, local: bool) -> (Point, bool) {
             point.offset = off.0
             point.has_offset = true
             pos = off.1
-            if epub.internal.cp_at(s, pos) == 91 {
+            if ebook.internal.cp_at(s, pos) == 91 {
                 let found = cfi_text_assertion(s, pos)
                 if !found.2 {
                     return (point, false)
@@ -436,11 +436,11 @@ pub fn parse(s: str) -> Cfi {
         if pos >= inner.len() {
             break
         }
-        let cp = epub.internal.cp_at(inner, pos)
+        let cp = ebook.internal.cp_at(inner, pos)
         if cp == 94 && depth > 0 {
             // The escaped character is one whole character,
             // however wide it is written.
-            pos += 1 + epub.internal.char_len_at(inner, pos + 1)
+            pos += 1 + ebook.internal.char_len_at(inner, pos + 1)
             continue
         }
         if cp == 91 {
@@ -454,7 +454,7 @@ pub fn parse(s: str) -> Cfi {
             parts.push(inner[from..pos].clone())
             from = pos + 1
         }
-        pos += epub.internal.char_len_at(inner, pos)
+        pos += ebook.internal.char_len_at(inner, pos)
     }
     if depth != 0 {
         return bad_cfi()
@@ -514,7 +514,7 @@ pub fn parse(s: str) -> Cfi {
 priv fn step_text(step: Step) -> str {
     let out = if step.indirect { "!/${step.index}" } else { "/${step.index}" }
     if !step.id.is_empty() {
-        let id = epub.internal.escape_assertion(step.id)
+        let id = ebook.internal.escape_assertion(step.id)
         let params = step.params.clone()
         out.push("[$id$params]")
     }
@@ -652,10 +652,10 @@ pub fn strip_assertions(path: str) -> str {
         if at >= path.len() {
             break
         }
-        let cp = epub.internal.cp_at(path, at)
-        let clen = epub.internal.char_len_at(path, at)
+        let cp = ebook.internal.cp_at(path, at)
+        let clen = ebook.internal.char_len_at(path, at)
         if cp == 94 && depth > 0 {
-            at += 1 + epub.internal.char_len_at(path, at + 1)
+            at += 1 + ebook.internal.char_len_at(path, at + 1)
             continue
         }
         if cp == 91 {

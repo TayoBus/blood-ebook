@@ -7,7 +7,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         return 1
     }
     let data = std.sys.Fs.read(args[0])?
-    let book = epub.book.open_index(data)
+    let book = ebook.book.open_index(data)
     if !book.ok {
         std.sys.Stdio.eprintln(book.error)
         return 1
@@ -20,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std
         let label = if chapter.title.is_empty() { chapter.href } else { chapter.title }
         std.sys.Stdio.write_out("chapter $i: $label\n")?
     }
-    let reply = epub.search.in_book(data, args[1], 5)
+    let reply = ebook.search.in_book(data, args[1], 5)
     if !reply.ok {
         std.sys.Stdio.eprintln(reply.error)
         return 1
