@@ -1121,10 +1121,6 @@ pub fn chapter_text(html: str) -> ChapterText {
     }
 }
 
-pub fn chapter_display(html: str) -> str {
-    chapter_text(html).display
-}
-
 pub fn count_words(display: str) -> u64 {
     let words: u64 = 0
     for part in display.split(" ") {

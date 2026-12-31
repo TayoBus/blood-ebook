@@ -254,10 +254,6 @@ priv fn entry_bytes_capped(
     (try archive.bytes(path, options)).ok() ?? []
 }
 
-priv fn entry_bytes(archive: zip.Archive, path: str) -> Vec<u8> {
-    entry_bytes_capped(archive, path, 536870912)
-}
-
 // Ceilings by kind. The package description, contents, and
 // narration maps are read whole and parsed, so they stop at
 // 32 MiB, far past any real manifest. One chapter stops at
@@ -449,10 +445,6 @@ priv fn parse_nav(
         toc = fallback_toc
     }
     (toc, landmarks, pages)
-}
-
-priv fn parse_toc_nav(events: Vec<epub.internal.Ev>, nav_path: str) -> Vec<TocItem> {
-    parse_nav(events, nav_path).0
 }
 
 priv struct NcxFrame {

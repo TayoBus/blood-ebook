@@ -2,7 +2,7 @@ namespace epub.book
 
 test "contents from a nav page" {
     let nav = "<html><body><nav epub:type=\"toc\"><ol><li><a href=\"ch1.xhtml\">One</a><ol><li><a href=\"ch1.xhtml#s2\">Part</a></li></ol></li><li><a href=\"ch2.xhtml\">Two</a></li></ol></nav></body></html>"
-    let toc = parse_toc_nav(epub.internal.parse_xml(nav), "EPUB/nav.xhtml")
+    let toc = parse_nav(epub.internal.parse_xml(nav), "EPUB/nav.xhtml").0
     assert toc.len() == 3
     assert toc[0].label == "One" && toc[0].href == "EPUB/ch1.xhtml"
     assert toc[1].depth == 1 && toc[1].href == "EPUB/ch1.xhtml#s2"
