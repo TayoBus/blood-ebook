@@ -93,6 +93,9 @@ Run it from the repo root:
 blood run quickstart.main -- examples/quickstart/sample.epub garden
 ```
 
+To use the code in your own project, change its `namespace` line to your
+package name.
+
 ## Public API
 
 Every entry point takes the whole book as bytes (`[u8]`) and answers a
@@ -107,11 +110,11 @@ the filesystem, the network, or a clock.
 | Function | Signature | Notes |
 | --- | --- | --- |
 | `open` | `pub fn open(data: [u8]) -> Book` | Full open: `open_with(data, Options { resources: true, words: true })`. |
-| `open_with` | `pub fn open_with(data: [u8], options: Options) -> Book` | `options.resources` reads images, styles, and fonts (as base64, scrambled fonts unscrambled). `options.words` counts each chapter's words. Search and locations open with both off. |
-| `open_index` | `pub fn open_index(data: [u8]) -> Book` | Light open: everything `open` answers except chapter XHTML and resource bytes. Chapters carry href, title, linear, word count, CFI, and narration; resources carry path, media type, and size. Fetch the rest with `chapter_at` and `resource_at`. |
+| `open_with` | `pub fn open_with(data: [u8], options: Options) -> Book` | `options.resources` reads images, styles, and fonts (as base64, scrambled fonts unscrambled). `options.words` counts each chapter's words. `search.in_book` and `locations` open with both off. |
+| `open_index` | `pub fn open_index(data: [u8]) -> Book` | Light open: everything `open` answers except chapter XHTML and resource bytes (CBZ page XHTML is generated, so it is still filled in). Chapters carry href, title, linear, word count, CFI, and narration; resources carry path, media type, and size. Fetch the rest with `chapter_at` and `resource_at`. |
 | `chapter_at` | `pub fn chapter_at(data: [u8], index: u64) -> ChapterReply` | One chapter's XHTML by its index in the chapters list an `open` or `open_index` answered with. Chapter numbers are the same in every open mode. Answers `error: "not_found"` when there is no such chapter. |
 | `resource_at` | `pub fn resource_at(data: [u8], path: str) -> ResourceReply` | One resource's bytes by path, base64, a scrambled font already unscrambled. Capped per kind (see Known limits); no 32 MiB ceiling here. Answers `error: "not_found"` when the path is not a listed resource. |
-| `raw_entry` | `pub fn raw_entry(data: [u8], req: RawEntryRequest) -> RawEntryReply` | One already-known ZIP entry, read directly without re-parsing container, package metadata, contents, or encryption XML. Refuses DRM-locked archives (`"locked"`) before reading any entry. `req.kind` is `"chapter"` (text decoded under the 64 MiB chapter cap; `text` set, `data` empty) or `"resource"` (bytes as base64 in `data`, unscrambled when `req.scheme` is `"idpf"` or `"adobe"` using `req.identifier`; the media type is taken from `req.media_type`, inferred from `req.path` / `req.scheme` when empty). Any other `kind` answers `"unknown_kind"`. Its lock check reads `encryption.xml` only, not the manifest media types that `open` also checks. |
+| `raw_entry` | `pub fn raw_entry(data: [u8], req: RawEntryRequest) -> RawEntryReply` | One already-known ZIP entry, read directly without re-parsing container, package metadata, or contents. Refuses DRM-locked archives (`"locked"`) before reading any entry. `req.kind` is `"chapter"` (text decoded under the 64 MiB chapter cap; `text` set, `data` empty) or `"resource"` (bytes as base64 in `data`, unscrambled when `req.scheme` is `"idpf"` or `"adobe"` using `req.identifier`; the media type is taken from `req.media_type`, inferred from `req.path` / `req.scheme` when empty). Any other `kind` answers `"unknown_kind"`. Its lock check reads `encryption.xml` only, not the manifest media types that `open` also checks. |
 
 `Options` has two fields: `pub resources: bool` and `pub words: bool`.
 
@@ -129,7 +132,7 @@ Vec<Landmark>`, `page_list: Vec<PageMark>`, `narration_class: str`,
 - `PageMark`: `label`, `href`. One printed page: the number as printed,
   and where it starts.
 - `Chapter`: `href`, `title`, `html`, `linear: bool`, `words: u64`,
-  `cfi`, `narration: Vec<NarrationCue>`. `html` is empty in `open_index`.
+  `cfi`, `narration: Vec<NarrationCue>`. `html` is empty in `open_index`, except for CBZ.
 - `NarrationCue`: `text_href`, `fragment`, `audio`, `begin_ms: u64`,
   `end_ms: u64`. One spoken piece of a chapter that carries its own
   narration: the words it speaks (a place in the chapter) and the sound
@@ -162,7 +165,7 @@ Vec<Landmark>`, `page_list: Vec<PageMark>`, `narration_class: str`,
 
 | Function | Signature | Notes |
 | --- | --- | --- |
-| `list` | `pub fn list(data: [u8]) -> Reply` | The book's regular places: one every 1500 characters of shown text (whitespace collapsed, chapter by chapter in reading order), each with its CFI, chapter, character count, and percent in hundredths (`percent_bp`, 0..10000). First place is 0%, last is 100%. |
+| `list` | `pub fn list(data: [u8]) -> Reply` | The book's regular places: one every 1500 characters of shown text (whitespace collapsed, chapter by chapter in reading order), each with its CFI, chapter, character count, and percent in hundredths (`percent_bp`, 0..10000). First place is 0%, last is 100% (a book with no text has one place, at 0%). |
 | `locate` | `pub fn locate(data: [u8], percent_bp: u64, name: str) -> LocateReply` | A percent (hundredths, 0..10000; values above 10000 are clamped to 10000) becomes the exact place; a non-empty place name becomes its percent. A name that does not belong to the book is refused with `error: "cfi"`. |
 
 `Location`: `cfi`, `chapter: u64`, `chars: u64`, `percent_bp: u64`.
@@ -193,8 +196,8 @@ Vec<Landmark>`, `page_list: Vec<PageMark>`, `narration_class: str`,
 | Function | Signature | Notes |
 | --- | --- | --- |
 | `parse_scrambled` | `pub fn parse_scrambled(source: str) -> (Vec<Scrambled>, bool)` | Read `encryption.xml`: the scrambled entries, and whether every entry is a font scramble that can be undone. The second answer is false when any entry is not an undoable font scramble (a real lock). A well-formed empty `<encryption/>` answers an empty list and true. |
-| `unscramble` | `pub fn unscramble(bytes: Vec<u8>, scheme: str, identifier: str) -> Vec<u8>` | Undo the `"idpf"` scramble (SHA-1 of the identifier with whitespace removed, first 1040 bytes) or the `"adobe"` scramble (the identifier's UUID bytes, first 1024 bytes; the MD5 of the identifier when it is not a UUID). Any other scheme name is read as the Adobe one. |
-| `is_font_type` | `pub fn is_font_type(media_type: str) -> bool` | Whether a media type names a font: `font/ttf`, `font/otf`, `font/woff`, `font/woff2`, `font/sfnt`, or `font/collection` (parameters stripped, case-insensitive). |
+| `unscramble` | `pub fn unscramble(bytes: Vec<u8>, scheme: str, identifier: str) -> Vec<u8>` | Undo the `"idpf"` scramble (SHA-1 of the identifier with spaces, tabs, CR and LF removed, first 1040 bytes) or the `"adobe"` scramble (the identifier's UUID bytes, first 1024 bytes; the MD5 of the identifier when it is not a UUID). Any other scheme name is read as the Adobe one. |
+| `is_font_type` | `pub fn is_font_type(media_type: str) -> bool` | Whether a media type names a font: `font/ttf`, `font/otf`, `font/woff`, `font/woff2`, `font/sfnt`, `font/collection`, or the older `application/` names (`font-woff`, `font-woff2`, `font-sfnt`, `vnd.ms-opentype`, `x-font-ttf`, `x-font-truetype`, `x-font-otf`, `x-font-opentype`, `x-font-woff`). Parameters are stripped; case is ignored. |
 
 `Scrambled`: `path`, `scheme` (`"idpf"` or `"adobe"`).
 
@@ -250,8 +253,9 @@ inside one namespace. They are not API and may change without notice.
   words or narration. Hidden (dot), `__MACOSX`, `..`, and backslash
   entries are skipped. Metadata comes from `comicinfo.xml` at the root
   or one folder deep, capped at 1 MiB (1,048,576 bytes); a missing
-  title falls back to series, then folder, then `"Comic"`; `Manga`
-  of `yes` or `yesandrighttoleft` gives `direction: "rtl"`. Each page
+  title falls back to series (with ` #<number>` when there is one), then
+  folder, then `"Comic"`; `Manga` of `yes` or `yesandrighttoleft`, in any
+  case, gives `direction: "rtl"`. Each page
   is capped at 64 MiB; in a full `open`, pages are also limited to
   32 MiB each and share the 256 MiB budget. CBZ books report empty
   `identifier`, `isbn`, `rights`, `published`, `modified`, and
