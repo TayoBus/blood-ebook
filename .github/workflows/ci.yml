@@ -11,21 +11,62 @@ permissions:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    name: ci (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            blood_asset: blood-0.0.26-linux-x86_64.tar.gz
+          - os: macos-latest
+            blood_asset: blood-0.0.26-macos-arm64.tar.gz
+          - os: windows-latest
+            blood_asset: blood-0.0.26-windows-x86_64.zip
+    defaults:
+      run:
+        shell: bash
     steps:
+      # Keep checked-out files LF on Windows so the byte-for-byte
+      # README quickstart check compares the same bytes everywhere.
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Blood 0.0.26 and lld
+        env:
+          BLOOD_ASSET: ${{ matrix.blood_asset }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y lld
-          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz -o /tmp/blood.tar.gz
-          mkdir -p /tmp/blood-extract "$HOME/.blood/bin"
-          tar -xzf /tmp/blood.tar.gz -C /tmp/blood-extract
-          blood_bin=$(find /tmp/blood-extract -name blood -type f | head -n 1)
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get update
+              sudo apt-get install -y lld
+              ;;
+            Windows)
+              # Blood needs Clang 16+ to build native code.
+              choco install llvm -y --no-progress
+              echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
+              ;;
+          esac
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.26/$BLOOD_ASSET" -o "$RUNNER_TEMP/$BLOOD_ASSET"
+          mkdir -p "$RUNNER_TEMP/blood-extract" "$HOME/.blood/bin"
+          case "$BLOOD_ASSET" in
+            *.zip)
+              python -m zipfile -e "$RUNNER_TEMP/$BLOOD_ASSET" "$RUNNER_TEMP/blood-extract"
+              ;;
+            *)
+              tar -xzf "$RUNNER_TEMP/$BLOOD_ASSET" -C "$RUNNER_TEMP/blood-extract"
+              ;;
+          esac
+          blood_bin=$(find "$RUNNER_TEMP/blood-extract" \( -name blood -o -name blood.exe \) -type f | head -n 1)
           test -n "$blood_bin"
           cp -a "$(dirname "$blood_bin")/." "$HOME/.blood/bin/"
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          if command -v cygpath >/dev/null 2>&1; then
+            cygpath -w "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          else
+            echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          fi
           "$HOME/.blood/bin/blood" --version
 
       - name: Blood test, check, and zero-lint gate
