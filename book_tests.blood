@@ -830,3 +830,66 @@ test "cbz caps collected pages at 2000" {
 }
 
 
+
+test "parsed handle answers like chapter_at and resource_at" {
+    let bytes = ebook.testsupport.small_book_bytes()
+    let parsed = parse_book(bytes)
+    assert parsed.book.ok
+    assert parsed.book.title == open_index(bytes).title
+    assert parsed.book.chapters.len() == open_index(bytes).chapters.len()
+    for i in 0..parsed.book.chapters.len() {
+        let want = chapter_at(bytes, i)
+        let got = parsed.chapter(i)
+        assert got.ok == want.ok
+        assert got.chapter.href == want.chapter.href
+        assert got.chapter.title == want.chapter.title
+        assert got.chapter.html == want.chapter.html
+        assert got.chapter.words == want.chapter.words
+        assert got.chapter.cfi == want.chapter.cfi
+        assert got.chapter.linear == want.chapter.linear
+    }
+    assert !parsed.chapter(99).ok
+    assert parsed.chapter(99).error == "not_found"
+    for listed in parsed.book.resources {
+        let want = resource_at(bytes, listed.path)
+        let got = parsed.resource(listed.path)
+        assert got.ok == want.ok
+        assert got.resource.path == want.resource.path
+        assert got.resource.media_type == want.resource.media_type
+        assert got.resource.data == want.resource.data
+        assert got.resource.size == want.resource.size
+    }
+    assert !parsed.resource("EPUB/nope.png").ok
+    assert parsed.resource("EPUB/nope.png").error == "not_found"
+    // Fetching twice from one handle answers the same twice.
+    assert parsed.chapter(0).chapter.html
+        == parsed.chapter(0).chapter.html
+}
+
+test "parsed handle works for cbz and refuses junk like open" {
+    let archive = zip.Archive.new()
+    assert ebook.testsupport.add_entry(mut archive, "./page1.png", "img1", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "folder/page2.jpg", "img2", .Deflated)
+    let bytes = archive.to_bytes()
+    let parsed = parse_book(bytes)
+    assert parsed.book.ok
+    assert parsed.book.chapters.len() == 2
+    for i in 0..2 {
+        let want = chapter_at(bytes, i)
+        let got = parsed.chapter(i)
+        assert got.ok && got.chapter.href == want.chapter.href
+        assert got.chapter.html == want.chapter.html
+        assert got.chapter.cfi == want.chapter.cfi
+    }
+    let want = resource_at(bytes, "folder/page2.jpg")
+    let got = parsed.resource("folder/page2.jpg")
+    assert got.ok && got.resource.data == want.resource.data
+    assert got.resource.media_type == want.resource.media_type
+    assert !parsed.resource("missing.jpg").ok
+
+    let junk = parse_book(std.bytes.of_str("not a zip at all"))
+    assert !junk.book.ok && junk.book.error == "not_a_book"
+    assert !junk.chapter(0).ok && junk.chapter(0).error == "not_a_book"
+    assert !junk.resource("x.png").ok
+        && junk.resource("x.png").error == "not_a_book"
+}

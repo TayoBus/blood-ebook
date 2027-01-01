@@ -858,6 +858,133 @@ pub fn resource_at(data: [u8], path: str) -> ResourceReply {
     ResourceReply { ok: true, error: "", resource: book.resources[0].clone() }
 }
 
+
+/// A book parsed once, kept for fetching chapters and resources
+/// without re-reading the container, package document, contents,
+/// or encryption file on every fetch. `book` is the light index
+/// open_index answers with. The handle keeps the archive's
+/// compressed entries in memory, so it costs roughly the book
+/// file's size; drop it when the book closes.
+pub struct ParsedBook {
+    pub book: Book,
+    priv archive: zip.Archive,
+    priv items: Vec<Item>,
+    priv is_cbz: bool,
+}
+
+/// Parse a book once into a handle: the same light index
+/// open_index answers with, plus everything chapter and
+/// resource fetches need, so they never parse the book again.
+pub fn parse_book(data: [u8]) -> ParsedBook {
+    let archive = (try zip.Archive.from_bytes_with(data, zip_options())).ok()
+    if archive is .None {
+        return ParsedBook {
+            book: empty_book("not_a_book"),
+            archive: zip.Archive.new(), items: [], is_cbz: false,
+        }
+    }
+    let parsed = parse_archive(archive ?? zip.Archive.new(), Mode {
+        resources: false, index: true,
+        chapter: 0, one_chapter: false, resource: "",
+        words: true,
+    })
+    ParsedBook {
+        book: parsed.book,
+        archive: archive ?? zip.Archive.new(),
+        items: parsed.items, is_cbz: parsed.is_cbz,
+    }
+}
+
+/// One chapter from a parsed handle, by its index in
+/// `parsed.book.chapters`. Same answer chapter_at gives for
+/// the same bytes, without parsing the book again.
+pub fn ParsedBook.chapter(parsed: ParsedBook, index: u64) -> ChapterReply {
+    if !parsed.book.ok {
+        return ChapterReply {
+            ok: false, error: parsed.book.error.clone(),
+            chapter: empty_chapter(),
+        }
+    }
+    if index >= parsed.book.chapters.len() {
+        return ChapterReply {
+            ok: false, error: "not_found", chapter: empty_chapter(),
+        }
+    }
+    let chapter = parsed.book.chapters[index].clone()
+    if !parsed.is_cbz {
+        chapter.html = entry_text_capped(
+            parsed.archive, chapter.href, 67108864)
+    }
+    ChapterReply { ok: true, error: "", chapter }
+}
+
+/// One resource from a parsed handle, by its path as listed in
+/// `parsed.book.resources` (or any manifest path, as
+/// resource_at answers). Same answer resource_at gives for
+/// the same bytes, without parsing the book again. A scrambled
+/// font arrives unscrambled.
+pub fn ParsedBook.resource(parsed: ParsedBook, path: str) -> ResourceReply {
+    if !parsed.book.ok {
+        return ResourceReply {
+            ok: false, error: parsed.book.error.clone(),
+            resource: empty_resource(),
+        }
+    }
+    if parsed.is_cbz {
+        for listed in parsed.book.resources {
+            if listed.path == path {
+                let entry_path = find_zip_entry(parsed.archive, path)
+                    ?? path.clone()
+                let bytes = entry_bytes_capped(
+                    parsed.archive, entry_path, 67108864)
+                if bytes.len() == 0 {
+                    break
+                }
+                return ResourceReply {
+                    ok: true, error: "",
+                    resource: Resource {
+                        path: listed.path.clone(),
+                        media_type: listed.media_type.clone(),
+                        data: std.enc.base64_str(
+                            bytes.view_of(), .Standard),
+                        size: bytes.len(),
+                    },
+                }
+            }
+        }
+        return ResourceReply {
+            ok: false, error: "not_found", resource: empty_resource(),
+        }
+    }
+    for item in parsed.items {
+        if item.href == path {
+            let bytes = entry_bytes_capped(
+                parsed.archive, item.href, resource_cap(item.media_type))
+            for entry in parsed.book.scrambled {
+                if entry.path == item.href {
+                    bytes = ebook.fonts.unscramble(
+                        bytes, entry.scheme, parsed.book.identifier)
+                }
+            }
+            if bytes.len() == 0 {
+                break
+            }
+            return ResourceReply {
+                ok: true, error: "",
+                resource: Resource {
+                    path: item.href.clone(),
+                    media_type: item.media_type.clone(),
+                    data: std.enc.base64_str(bytes.view_of(), .Standard),
+                    size: bytes.len(),
+                },
+            }
+        }
+    }
+    ResourceReply {
+        ok: false, error: "not_found", resource: empty_resource(),
+    }
+}
+
 priv fn infer_media_type(path: str, scheme: str) -> str {
     if scheme == "idpf" || scheme == "adobe" {
         return "font/ttf"
@@ -1594,18 +1721,34 @@ priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
     }
 }
 
+priv struct Parsed {
+    book: Book,
+    items: Vec<Item>,
+    is_cbz: bool,
+}
+
+priv fn parsed_empty(error: str) -> Parsed {
+    Parsed { book: empty_book(error), items: [], is_cbz: false }
+}
+
 priv fn parse(data: [u8], mode: Mode) -> Book {
     let archive = (try zip.Archive.from_bytes_with(data, zip_options())).ok()
         ?? return empty_book("not_a_book")
+    parse_archive(archive, mode).book
+}
+
+priv fn parse_archive(archive: zip.Archive, mode: Mode) -> Parsed {
     // Font scrambles can be undone; anything else in here is a lock.
     let enc = check_encryption(archive)
     if !enc.0 {
-        return empty_book("locked")
+        return parsed_empty("locked")
     }
     let scrambled = enc.1
     let container = entry_text(archive, "META-INF/container.xml")
     if container.is_empty() {
-        return parse_cbz(archive, mode)
+        return Parsed {
+            book: parse_cbz(archive, mode), items: [], is_cbz: true,
+        }
     }
     let opf_path = ""
     let first_path = ""
@@ -1633,11 +1776,11 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         opf_path = first_path
     }
     if opf_path.is_empty() {
-        return empty_book("not_a_book")
+        return parsed_empty("not_a_book")
     }
     let opf = entry_text(archive, opf_path)
     if opf.is_empty() {
-        return empty_book("not_a_book")
+        return parsed_empty("not_a_book")
     }
     let base = ebook.internal.dir_of(opf_path)
     let title = ""
@@ -1927,7 +2070,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         identifier = identifiers[0].0.clone()
     }
     if items.len() == 0 || spine.len() == 0 {
-        return empty_book("not_a_book")
+        return parsed_empty("not_a_book")
     }
     // A scramble naming anything but a font in the manifest is a
     // lock wearing a font scramble's clothes. Every manifest item
@@ -1944,7 +2087,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             }
         }
         if !matched_any || !all_font {
-            return empty_book("locked")
+            return parsed_empty("locked")
         }
     }
     let by_id = Map.new<str, u64>()
@@ -2174,7 +2317,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         }
     }
     if chapters.len() == 0 && mode.resource.is_empty() && !mode.one_chapter {
-        return empty_book("not_a_book")
+        return parsed_empty("not_a_book")
     }
     let scrambled_fonts: Vec<ScrambledFont> = []
     for entry in scrambled {
@@ -2183,7 +2326,10 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
             scheme: entry.scheme.clone(),
         })
     }
-    Book {
+    Parsed {
+        items,
+        is_cbz: false,
+        book: Book {
         ok: true,
         error: "",
         title: if title.is_empty() { "Untitled book" } else { title },
@@ -2211,5 +2357,6 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
         resources,
         total_words,
         scrambled: scrambled_fonts,
+        },
     }
 }
