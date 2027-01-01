@@ -964,6 +964,16 @@ priv fn opf_path_of(archive: zip.Archive) -> str {
 
 // Just the manifest items of the package document, for callers
 // that need the manifest without the whole book around it.
+priv fn item_of(ev: ebook.internal.Ev, base: str) -> Item {
+    Item {
+        id: ebook.internal.attr_of(ev, "id"),
+        href: ebook.internal.resolve(base, ebook.internal.attr_of(ev, "href")),
+        media_type: ebook.internal.attr_of(ev, "media-type"),
+        properties: ebook.internal.attr_of(ev, "properties"),
+        media_overlay: ebook.internal.attr_of(ev, "media-overlay"),
+    }
+}
+
 priv fn manifest_items_of(archive: zip.Archive, opf_path: str) -> Vec<Item> {
     let items: Vec<Item> = []
     if opf_path.is_empty() {
@@ -972,13 +982,7 @@ priv fn manifest_items_of(archive: zip.Archive, opf_path: str) -> Vec<Item> {
     let base = ebook.internal.dir_of(opf_path)
     for ev in ebook.internal.parse_xml(entry_text(archive, opf_path)) {
         if ev.name == "item" {
-            items.push(Item {
-                id: ebook.internal.attr_of(ev, "id"),
-                href: ebook.internal.resolve(base, ebook.internal.attr_of(ev, "href")),
-                media_type: ebook.internal.attr_of(ev, "media-type"),
-                properties: ebook.internal.attr_of(ev, "properties"),
-                media_overlay: ebook.internal.attr_of(ev, "media-overlay"),
-            })
+            items.push(item_of(ev, base))
         }
     }
     items
@@ -1049,7 +1053,9 @@ priv fn find_zip_entry(archive: zip.Archive, path: str) -> Option<str> {
 }
 
 /// Read one already-known ZIP entry directly without re-parsing
-/// package metadata or contents. Refuses DRM-locked archives
+/// the book's contents. When encryption.xml declares a font
+/// scramble, the container and package document are read for
+/// the lock check. Refuses DRM-locked archives
 /// before reading any entry, applying the same manifest
 /// font-type lock check as `open` when encryption.xml declares
 /// a font scramble.
@@ -1074,10 +1080,17 @@ pub fn raw_entry(data: [u8], req: RawEntryRequest) -> RawEntryReply {
     // No container means a CBZ, which open reads without a
     // manifest, so there is nothing to check against.
     if enc.1.len() > 0
-        && archive.find("META-INF/container.xml") is .Some(_)
-        && !scrambled_are_fonts(
-            enc.1, manifest_items_of(archive, opf_path_of(archive))) {
-        return empty_raw_entry("locked")
+        && archive.find("META-INF/container.xml") is .Some(_) {
+        let items = manifest_items_of(archive, opf_path_of(archive))
+        // No package document, or an empty manifest, is a
+        // malformed book, not a locked one: open answers
+        // not_a_book for the same bytes.
+        if items.len() == 0 {
+            return empty_raw_entry("not_a_book")
+        }
+        if !scrambled_are_fonts(enc.1, items) {
+            return empty_raw_entry("locked")
+        }
     }
     if req.kind == "chapter" {
         if req.path.starts_with(".lembar-cbz-") || !is_safe_rel_path(req.path) {
@@ -1786,13 +1799,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
                 unique_id = ebook.internal.attr_of(ev, "unique-identifier")
             }
             if ev.name == "item" {
-                items.push(Item {
-                    id: ebook.internal.attr_of(ev, "id"),
-                    href: ebook.internal.resolve(base, ebook.internal.attr_of(ev, "href")),
-                    media_type: ebook.internal.attr_of(ev, "media-type"),
-                    properties: ebook.internal.attr_of(ev, "properties"),
-                    media_overlay: ebook.internal.attr_of(ev, "media-overlay"),
-                })
+                items.push(item_of(ev, base))
             }
             if ev.name == "spine" {
                 ncx_id = ebook.internal.attr_of(ev, "toc")
