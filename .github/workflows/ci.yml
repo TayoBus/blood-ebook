@@ -50,7 +50,7 @@ jobs:
               ;;
           esac
           curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.26/$BLOOD_ASSET" -o "$RUNNER_TEMP/$BLOOD_ASSET"
-          mkdir -p "$RUNNER_TEMP/blood-extract" "$HOME/.blood/bin"
+          mkdir -p "$RUNNER_TEMP/blood-extract"
           case "$BLOOD_ASSET" in
             *.zip)
               python -m zipfile -e "$RUNNER_TEMP/$BLOOD_ASSET" "$RUNNER_TEMP/blood-extract"
@@ -61,13 +61,19 @@ jobs:
           esac
           blood_bin=$(find "$RUNNER_TEMP/blood-extract" \( -name blood -o -name blood.exe \) -type f | head -n 1)
           test -n "$blood_bin"
-          cp -a "$(dirname "$blood_bin")/." "$HOME/.blood/bin/"
+          # Run blood from the extracted tree, uncopied. The archives
+          # lay out differently (Linux/macOS: blood beside std-store/;
+          # Windows: bin/blood.exe with share/blood/std-store/), and
+          # blood finds its std store relative to the executable.
+          # Copying just the binary's directory drops the std store on
+          # Windows and every std.* name comes back unbound.
+          blood_dir=$(dirname "$blood_bin")
           if command -v cygpath >/dev/null 2>&1; then
-            cygpath -w "$HOME/.blood/bin" >> "$GITHUB_PATH"
+            cygpath -w "$blood_dir" >> "$GITHUB_PATH"
           else
-            echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+            echo "$blood_dir" >> "$GITHUB_PATH"
           fi
-          "$HOME/.blood/bin/blood" --version
+          "$blood_bin" --version
 
       - name: Blood test, check, and zero-lint gate
         run: |
