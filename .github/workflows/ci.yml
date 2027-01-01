@@ -18,11 +18,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            blood_asset: blood-0.0.26-linux-x86_64.tar.gz
+            blood_asset: blood-0.0.30-linux-x86_64.tar.gz
           - os: macos-latest
-            blood_asset: blood-0.0.26-macos-arm64.tar.gz
+            blood_asset: blood-0.0.30-macos-arm64.tar.gz
           - os: windows-latest
-            blood_asset: blood-0.0.26-windows-x86_64.zip
+            blood_asset: blood-0.0.30-windows-x86_64.zip
     defaults:
       run:
         shell: bash
@@ -34,7 +34,7 @@ jobs:
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install Blood 0.0.26 and lld
+      - name: Install Blood 0.0.30 and lld
         env:
           BLOOD_ASSET: ${{ matrix.blood_asset }}
         run: |
@@ -49,7 +49,7 @@ jobs:
               echo "C:\\Program Files\\LLVM\\bin" >> "$GITHUB_PATH"
               ;;
           esac
-          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.26/$BLOOD_ASSET" -o "$RUNNER_TEMP/$BLOOD_ASSET"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.30/$BLOOD_ASSET" -o "$RUNNER_TEMP/$BLOOD_ASSET"
           mkdir -p "$RUNNER_TEMP/blood-extract"
           case "$BLOOD_ASSET" in
             *.zip)

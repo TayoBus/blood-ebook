@@ -1,4 +1,4 @@
 Workspace {
     members: [".", "examples/quickstart"]
-    toolchain: "0.0.26"
+    toolchain: "0.0.30"
 }
