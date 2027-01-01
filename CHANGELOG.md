@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `raw_entry` now applies the same manifest font-type lock check
+  as `open`: a font scramble naming a non-font, or a path the
+  manifest does not declare, locks the whole book on both paths.
+  Before, `raw_entry` could return entries from a book `open`
+  refused as locked.
+- The CBZ full-open page limit no longer hides its fixed 32 MiB
+  value behind a conditional that could never pick the other
+  branch. Behavior is unchanged.
+
 ## [0.1.2] - 2027-01-02
 
 ### Fixed
