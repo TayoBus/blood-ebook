@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The old name carried one consumer's application name in this
   package's public API. Consumers matching the prefix must update;
   the anti-spoofing `raw_entry` rejection follows the new prefix.
+  The other half: a real archive entry named `.lembar-cbz-*` was
+  rejected as a chapter before and is now an ordinary entry that
+  `raw_entry` will read.
 
 ## [0.1.2] - 2027-01-02
 
