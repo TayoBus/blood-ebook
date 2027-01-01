@@ -769,6 +769,7 @@ test "one hostile entry does not close the whole cbz" {
     assert ebook.testsupport.add_entry(mut archive, "/abs.png", "abs", .Stored)
     assert ebook.testsupport.add_entry(mut archive, "bad\\slash.png", "bs", .Stored)
     assert ebook.testsupport.add_entry(mut archive, "C:/drive.png", "drive", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "C:evil.png", "drive-relative", .Stored)
     let bytes = archive.to_bytes()
 
     let index = open_index(bytes)
@@ -780,6 +781,11 @@ test "one hostile entry does not close the whole cbz" {
 
     let res = resource_at(bytes, "page1.png")
     assert res.ok && res.resource.size == 8
+
+    let raw_drive = raw_entry(bytes, RawEntryRequest {
+        path: "C:evil.png", kind: "resource", media_type: "image/png", scheme: "", identifier: "",
+    })
+    assert !raw_drive.ok && raw_drive.error == "not_found"
 }
 
 test "cbz prevents synthetic chapter spoofing via .lembar-cbz namespace" {

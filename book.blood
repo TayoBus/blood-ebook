@@ -930,9 +930,11 @@ priv fn check_encryption(archive: zip.Archive) -> (bool, Vec<ebook.fonts.Scrambl
     (true, scrambled)
 }
 
-// A Windows drive prefix as one path segment, `C:` and kin.
+// A Windows drive prefix starting one path segment: `C:` alone
+// (drive-absolute, `C:/x`) or glued to a name (drive-relative,
+// `C:evil.png`).
 priv fn is_drive_segment(part: str) -> bool {
-    if part.len() != 2 || part.byte(1) != 58 {
+    if part.len() < 2 || part.byte(1) != 58 {
         return false
     }
     let c = part.byte(0)
