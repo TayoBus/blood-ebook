@@ -11,8 +11,8 @@ namespace ebook.internal
 // file uses is `priv`.
 
 priv struct Attr {
-    pub name: str,
-    pub value: str,
+    name: str,
+    value: str,
 }
 
 pub struct Ev {

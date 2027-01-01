@@ -213,8 +213,9 @@ chapter text, CFI point arithmetic). The items the package's other
 namespaces use are public only because Blood keeps `priv` inside one
 namespace, and a fetched package cannot depend on a sibling package by
 path, so the plumbing cannot move behind a package boundary either.
-Anything only the plumbing file itself uses is `priv`. The namespace
-is not API and may change without notice.
+Anything only the plumbing file itself uses is `priv`. Consumers can
+still reach the public items of `ebook.internal`, but the namespace is
+not API, may change without notice, and must not be relied on.
 
 The books the tests share live in a separate test-only package
 (`testsupport/`, wired through `test_deps`); fetched packages do not

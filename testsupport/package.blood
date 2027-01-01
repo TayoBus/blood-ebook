@@ -1,3 +1,6 @@
+// Test-only package, never fetched by consumers. The version is
+// deliberately unlinked from the ebook package version and does
+// not need bumping on release.
 Package {
     name: "ebook.testsupport"
     version: "0.1.2"
