@@ -15,9 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   re-reading the container, package document, contents, or
   encryption file on every fetch. On a synthetic 400-chapter book,
   9,000 fetches drop from about 37 s to about 0.03 s after a
-  one-time parse of about 0.06 s. The handle keeps the archive's
-  compressed entries in memory, roughly the book file's size.
-  The byte-at-a-time functions are unchanged.
+  one-time parse of about 0.06 s. The handle copies the archive
+  (its compressed entries, roughly the book file's size), so
+  while the caller still holds the book's bytes, peak memory is
+  roughly twice the book file's size, both copies in the wasm
+  heap in a WebAssembly build. The byte-at-a-time functions are
+  unchanged.
 
 ## [0.1.2] - 2027-01-02
 

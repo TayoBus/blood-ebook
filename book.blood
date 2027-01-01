@@ -858,17 +858,20 @@ pub fn resource_at(data: [u8], path: str) -> ResourceReply {
     ResourceReply { ok: true, error: "", resource: book.resources[0].clone() }
 }
 
-
 /// A book parsed once, kept for fetching chapters and resources
 /// without re-reading the container, package document, contents,
 /// or encryption file on every fetch. `book` is the light index
-/// open_index answers with. The handle keeps the archive's
-/// compressed entries in memory, so it costs roughly the book
-/// file's size; drop it when the book closes.
+/// open_index answers with. The handle copies the archive (its
+/// compressed entries, roughly the book file's size), so while
+/// the caller still holds the book's bytes, peak memory is
+/// roughly twice the book file's size; in a WebAssembly build
+/// both copies live in the wasm heap. Drop the bytes, or the
+/// handle when the book closes, to give one copy back.
 pub struct ParsedBook {
     pub book: Book,
     priv archive: zip.Archive,
     priv items: Vec<Item>,
+    priv cbz_images: Vec<CbzImage>,
     priv is_cbz: bool,
 }
 
@@ -880,7 +883,8 @@ pub fn parse_book(data: [u8]) -> ParsedBook {
     if archive is .None {
         return ParsedBook {
             book: empty_book("not_a_book"),
-            archive: zip.Archive.new(), items: [], is_cbz: false,
+            archive: zip.Archive.new(), items: [], cbz_images: [],
+            is_cbz: false,
         }
     }
     let parsed = parse_archive(archive ?? zip.Archive.new(), Mode {
@@ -891,7 +895,8 @@ pub fn parse_book(data: [u8]) -> ParsedBook {
     ParsedBook {
         book: parsed.book,
         archive: archive ?? zip.Archive.new(),
-        items: parsed.items, is_cbz: parsed.is_cbz,
+        items: parsed.items, cbz_images: parsed.cbz_images,
+        is_cbz: parsed.is_cbz,
     }
 }
 
@@ -914,6 +919,28 @@ pub fn ParsedBook.chapter(parsed: ParsedBook, index: u64) -> ChapterReply {
     if !parsed.is_cbz {
         chapter.html = entry_text_capped(
             parsed.archive, chapter.href, 67108864)
+        if chapter.words == 0 && !chapter.html.is_empty() {
+            // The index counts words under a 256 MiB budget
+            // shared by every chapter's HTML, and a capped read
+            // is all or nothing: a chapter past the remaining
+            // budget counted 0 there, where chapter_at, reading
+            // that one chapter alone, counts its real words.
+            // Recount from the HTML just fetched so the handle
+            // answers what chapter_at answers. A chapter that
+            // truly has no words recounts to 0. The CFI root
+            // step was defaulted the same way, so name it from
+            // the fetched text too.
+            let shown = ebook.internal.chapter_text(chapter.html)
+            chapter.words = ebook.internal.count_words(shown.display)
+            let bang = (try chapter.cfi.find("!")).ok()
+            if bang is .Some(at) {
+                let prefix = std.text.from_utf8_slice(
+                    chapter.cfi[..at + 1]) ?? ""
+                if !prefix.is_empty() {
+                    chapter.cfi = "$prefix${shown.root_path})"
+                }
+            }
+        }
     }
     ChapterReply { ok: true, error: "", chapter }
 }
@@ -931,10 +958,10 @@ pub fn ParsedBook.resource(parsed: ParsedBook, path: str) -> ResourceReply {
         }
     }
     if parsed.is_cbz {
-        for listed in parsed.book.resources {
-            if listed.path == path {
+        for img in parsed.cbz_images {
+            if img.path == path {
                 let entry_path = find_zip_entry(parsed.archive, path)
-                    ?? path.clone()
+                    ?? img.raw_path.clone()
                 let bytes = entry_bytes_capped(
                     parsed.archive, entry_path, 67108864)
                 if bytes.len() == 0 {
@@ -943,8 +970,8 @@ pub fn ParsedBook.resource(parsed: ParsedBook, path: str) -> ResourceReply {
                 return ResourceReply {
                     ok: true, error: "",
                     resource: Resource {
-                        path: listed.path.clone(),
-                        media_type: listed.media_type.clone(),
+                        path: img.path.clone(),
+                        media_type: img.media_type.clone(),
                         data: std.enc.base64_str(
                             bytes.view_of(), .Standard),
                         size: bytes.len(),
@@ -1197,6 +1224,16 @@ priv struct CbzImage {
     raw_path: str,
     media_type: str,
     size: u64,
+}
+
+// One parse's answer plus what a handle keeps for fetches: the
+// manifest items for an EPUB, the page images (with their raw
+// entry names) for a CBZ.
+priv struct Parsed {
+    book: Book,
+    items: Vec<Item>,
+    cbz_images: Vec<CbzImage>,
+    is_cbz: bool,
 }
 
 priv struct ComicInfo {
@@ -1546,7 +1583,7 @@ priv fn cbz_page_html(page_num: u64, img_path: str) -> str {
     "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Page $page_num</title><style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;display:flex;align-items:center;justify-content:center}img{max-width:100%;max-height:100%;object-fit:contain;display:block}</style></head><body><img src=\"$src\" alt=\"Page $page_num\"/></body></html>"
 }
 
-priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
+priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Parsed {
     let images: Vec<CbzImage> = []
     let seen_paths = Map.new<str, bool>()
     let comic_info_path = ""
@@ -1580,7 +1617,10 @@ priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
         }
     }
     if images.len() == 0 {
-        return empty_book("not_a_book")
+        return Parsed {
+            book: empty_book("not_a_book"), items: [], cbz_images: [],
+            is_cbz: true,
+        }
     }
     images.sort_by { a, b => natural_cmp_path(a.path, b.path) }
 
@@ -1690,7 +1730,11 @@ priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
         }
     }
 
-    Book {
+    Parsed {
+        items: [],
+        cbz_images: images,
+        is_cbz: true,
+        book: Book {
         ok: true,
         error: "",
         title,
@@ -1718,17 +1762,15 @@ priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
         resources,
         total_words: 0,
         scrambled: [],
+        },
     }
 }
 
-priv struct Parsed {
-    book: Book,
-    items: Vec<Item>,
-    is_cbz: bool,
-}
-
 priv fn parsed_empty(error: str) -> Parsed {
-    Parsed { book: empty_book(error), items: [], is_cbz: false }
+    Parsed {
+        book: empty_book(error), items: [], cbz_images: [],
+        is_cbz: false,
+    }
 }
 
 priv fn parse(data: [u8], mode: Mode) -> Book {
@@ -1746,9 +1788,7 @@ priv fn parse_archive(archive: zip.Archive, mode: Mode) -> Parsed {
     let scrambled = enc.1
     let container = entry_text(archive, "META-INF/container.xml")
     if container.is_empty() {
-        return Parsed {
-            book: parse_cbz(archive, mode), items: [], is_cbz: true,
-        }
+        return parse_cbz(archive, mode)
     }
     let opf_path = ""
     let first_path = ""
@@ -2328,6 +2368,7 @@ priv fn parse_archive(archive: zip.Archive, mode: Mode) -> Parsed {
     }
     Parsed {
         items,
+        cbz_images: [],
         is_cbz: false,
         book: Book {
         ok: true,
