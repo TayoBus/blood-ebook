@@ -3,10 +3,14 @@ namespace ebook.internal
 // Shared plumbing for the epub package: the XML event scan every
 // module reads, path and text helpers, and the chapter-text model
 // (shown text, paragraphs, and where each run sits for CFI paths).
-// Public only because Blood keeps `priv` inside one namespace;
-// this namespace is internal and not a stable API.
+// The items other namespaces of this package use are public only
+// because Blood keeps `priv` inside one namespace, and a fetched
+// package cannot depend on a sibling package by path, so this
+// plumbing cannot move behind a package boundary either. This
+// namespace is internal and not a stable API; anything only this
+// file uses is `priv`.
 
-pub struct Attr {
+priv struct Attr {
     pub name: str,
     pub value: str,
 }
@@ -306,7 +310,7 @@ priv fn is_entity_name_byte(c: u8) -> bool {
 // XML names, the XHTML names above, and numbers. One pass, so
 // &amp;nbsp; stays the literal word and a bare & stays an &;
 // a name nobody knows stays as written too.
-pub fn decode_entities(content: [u8]) -> str {
+priv fn decode_entities(content: [u8]) -> str {
     let out = ""
     let at: u64 = 0
     loop {
@@ -611,7 +615,7 @@ pub fn resolve_href(base_dir: str, current: str, href: str) -> str {
     "$resolved${split.1}"
 }
 
-pub fn whitespace_tokens(s: str) -> Vec<str> {
+priv fn whitespace_tokens(s: str) -> Vec<str> {
     let out: Vec<str> = []
     let cur = ""
     let at: u64 = 0
@@ -674,7 +678,7 @@ pub fn first_token(s: str) -> str {
 
 // Book descriptions often arrive as escaped markup; the reader
 // should see the words, not the tags around them.
-pub fn strip_tags(s: str) -> str {
+priv fn strip_tags(s: str) -> str {
     let out = ""
     let at: u64 = 0
     loop {
@@ -783,7 +787,7 @@ pub struct TextSeg {
 // One element of the chapter and where its words begin in the
 // shown text, so a place name can be checked against the
 // chapter it claims to name.
-pub struct ElementMark {
+priv struct ElementMark {
     pub path: str,
     pub at: u64,
 }
@@ -804,7 +808,7 @@ pub struct ChapterText {
     pub html_root: bool,
 }
 
-pub fn is_block(name: str) -> bool {
+priv fn is_block(name: str) -> bool {
     name == "p" || name == "div" || name == "li" || name == "h1"
         || name == "h2" || name == "h3" || name == "h4" || name == "h5"
         || name == "h6" || name == "td" || name == "blockquote"
@@ -821,7 +825,7 @@ pub fn is_space_cp(cp: u32) -> bool {
         || cp == 8287 || cp == 12288 || cp == 65279
 }
 
-pub fn push_space(mut out: str) {
+priv fn push_space(mut out: str) {
     if !out.is_empty() && !out.ends_with(" ") {
         out.push(" ")
     }
@@ -1157,7 +1161,7 @@ pub fn char_slice(s: str, from: u64, to: u64) -> str {
 // display collapses whitespace, so a run is walked again the same
 // way to find which written character a display character came
 // from; the answer counts UTF-16 units into the text step.
-pub fn seg_point(spine_step: u64, seg: TextSeg, at: u64) -> str {
+priv fn seg_point(spine_step: u64, seg: TextSeg, at: u64) -> str {
     let local = at - seg.at
     let shown: u64 = 0
     let written: u64 = 0

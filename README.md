@@ -206,12 +206,19 @@ Vec<Landmark>`, `page_list: Vec<PageMark>`, `narration_class: str`,
 Most reply structs derive `std.Json`, so a host can hand them straight to
 a shell as JSON, but nothing in the package requires it.
 
-### Not API: `ebook.internal` and `ebook.testsupport`
+### Not API: `ebook.internal`
 
 `ebook.internal` is shared plumbing for the package (XML event scanning,
-chapter text, CFI point arithmetic) and `ebook.testsupport` builds the
-books the tests share. Both are public only because Blood keeps `priv`
-inside one namespace. They are not API and may change without notice.
+chapter text, CFI point arithmetic). The items the package's other
+namespaces use are public only because Blood keeps `priv` inside one
+namespace, and a fetched package cannot depend on a sibling package by
+path, so the plumbing cannot move behind a package boundary either.
+Anything only the plumbing file itself uses is `priv`. The namespace
+is not API and may change without notice.
+
+The books the tests share live in a separate test-only package
+(`testsupport/`, wired through `test_deps`); fetched packages do not
+fetch `test_deps`, so consumers never see it.
 
 ## Known limits
 

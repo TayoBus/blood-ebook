@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The shared test books move to a test-only package wired through
+  `test_deps`, which fetched packages do not fetch, so
+  `ebook.testsupport` no longer reaches consumers. Plumbing in
+  `ebook.internal` that only its own file uses is now `priv`; the
+  rest stays public because Blood keeps `priv` inside one namespace
+  and a fetched package cannot depend on a sibling package by path.
+  It remains not API and may change without notice.
+
 ## [0.1.2] - 2027-01-02
 
 ### Fixed

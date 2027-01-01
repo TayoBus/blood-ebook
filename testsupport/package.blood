@@ -1,0 +1,8 @@
+Package {
+    name: "ebook.testsupport"
+    version: "0.1.2"
+    caps: []
+    deps: [
+        Dep { name: "zip", source: .Blood, caps: [] }
+    ]
+}
