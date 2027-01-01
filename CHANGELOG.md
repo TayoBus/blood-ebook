@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Breaking: synthetic CBZ chapter hrefs are now
+  `.ebook-cbz-page-NNNN.xhtml`, was `.lembar-cbz-page-NNNN.xhtml`.
+  The old name carried one consumer's application name in this
+  package's public API. Consumers matching the prefix must update;
+  the anti-spoofing `raw_entry` rejection follows the new prefix.
+
 ## [0.1.2] - 2027-01-02
 
 ### Fixed

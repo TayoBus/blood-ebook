@@ -989,7 +989,7 @@ pub fn raw_entry(data: [u8], req: RawEntryRequest) -> RawEntryReply {
         return empty_raw_entry("locked")
     }
     if req.kind == "chapter" {
-        if req.path.starts_with(".lembar-cbz-") || !is_safe_rel_path(req.path) {
+        if req.path.starts_with(".ebook-cbz-") || !is_safe_rel_path(req.path) {
             return empty_raw_entry("not_found")
         }
         for scrambled_entry in enc.1 {
@@ -1552,7 +1552,7 @@ priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Book {
             let padded = pad4(page_num)
             let spine_step = page_num * 2
             chapters.push(Chapter {
-                href: ".lembar-cbz-page-$padded.xhtml",
+                href: ".ebook-cbz-page-$padded.xhtml",
                 title: "Page $page_num",
                 html: cbz_page_html(page_num, images[idx].path),
                 linear: true,
