@@ -19,7 +19,7 @@ on Blood's own `zip` and `xml` packages and asks for no host capabilities
 
 Blood's own repository has an
 [`epub`](https://github.com/anomalyco/blood/tree/dev/pkg/epub) package, a
-container reader and writer that is not in the 0.0.26 release. This library
+container reader and writer, added in the 0.0.29 release. This library
 covers the reading side: search, CFI, locations, font deobfuscation and CBZ.
 It started inside Lembar on 29 December 2026, before that package was merged
 on 30 December.
@@ -28,9 +28,9 @@ It powers https://lembar.rezhajul.io.
 
 ## Requirements
 
-- Blood 0.0.26.
+- Blood 0.0.30.
 - Blood's `zip` and `xml` packages follow the consumer's compiler tag;
-  only 0.0.26 has been tested.
+  only 0.0.30 has been tested.
 
 ## Install
 

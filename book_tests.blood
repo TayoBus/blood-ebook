@@ -741,6 +741,47 @@ test "cbz normalizes dot-slash paths and rejects traversal entries" {
     assert !bad_book.ok && bad_book.error == "not_a_book"
 }
 
+test "cbz opens dot-slash pages at the root and in a folder" {
+    let archive = zip.Archive.new()
+    assert ebook.testsupport.add_entry(mut archive, "./01.png", "root-img", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "./folder/02.png", "folder-img", .Stored)
+    let bytes = archive.to_bytes()
+
+    let index = open_index(bytes)
+    assert index.ok
+    assert index.cover == "01.png"
+    assert index.resources.len() == 2
+    assert index.resources[0].path == "01.png"
+    assert index.resources[1].path == "folder/02.png"
+
+    let res = resource_at(bytes, "folder/02.png")
+    assert res.ok && res.resource.size == 10
+}
+
+test "one hostile entry does not close the whole cbz" {
+    // pkg/zip 0.0.30 validates entry paths by default and refuses
+    // the whole archive over one bad name. A book is read in
+    // memory, never extracted, so hostile names are skipped one
+    // by one and the honest pages still open.
+    let archive = zip.Archive.new()
+    assert ebook.testsupport.add_entry(mut archive, "./page1.png", "good-img", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "../evil.png", "evil", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "/abs.png", "abs", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "bad\\slash.png", "bs", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "C:/drive.png", "drive", .Stored)
+    let bytes = archive.to_bytes()
+
+    let index = open_index(bytes)
+    assert index.ok
+    assert index.resources.len() == 1
+    assert index.resources[0].path == "page1.png"
+    assert index.chapters.len() == 1
+    assert index.chapters[0].html.contains("src=\"page1.png\"")
+
+    let res = resource_at(bytes, "page1.png")
+    assert res.ok && res.resource.size == 8
+}
+
 test "cbz prevents synthetic chapter spoofing via .lembar-cbz namespace" {
     let archive = zip.Archive.new()
     assert ebook.testsupport.add_entry(mut archive, "page1.png", "real-img", .Stored)

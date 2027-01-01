@@ -223,6 +223,13 @@ priv fn isbn_of(value: str, scheme: str) -> str {
 // megabytes with single pages past the default entry cap. The
 // caller asked for this one entry, so let it through; memory is
 // the real limit and the shell only asks for what it shows.
+//
+// Path validation stays off: since pkg/zip 0.0.30 it refuses the
+// whole archive over one hostile name (`../`, `/`, backslash, a
+// drive prefix, a symlink). A book is read in memory and never
+// extracted, so names are only lookup keys here; the parsers
+// below reject hostile names one entry at a time and the honest
+// pages still open.
 priv fn zip_options() -> zip.Options {
     zip.Options {
         max_entries: 65536,
@@ -230,6 +237,7 @@ priv fn zip_options() -> zip.Options {
         max_entry_bytes: 536870912,
         max_inflated_bytes: 1073741824,
         max_inflate_bytes: 536870912,
+        validate_paths: false,
     }
 }
 
@@ -250,6 +258,7 @@ priv fn entry_bytes_capped(
         max_entry_bytes: cap,
         max_inflated_bytes: 1073741824,
         max_inflate_bytes: cap,
+        validate_paths: false,
     }
     (try archive.bytes(path, options)).ok() ?? []
 }
@@ -921,12 +930,22 @@ priv fn check_encryption(archive: zip.Archive) -> (bool, Vec<ebook.fonts.Scrambl
     (true, scrambled)
 }
 
+// A Windows drive prefix as one path segment, `C:` and kin.
+priv fn is_drive_segment(part: str) -> bool {
+    if part.len() != 2 || part.byte(1) != 58 {
+        return false
+    }
+    let c = part.byte(0)
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
 priv fn is_safe_rel_path(path: str) -> bool {
     if path.is_empty() || path.starts_with("/") || path.contains("\\") {
         return false
     }
     for part in path.split("/") {
-        if part.is_empty() || part == "." || part == ".." {
+        if part.is_empty() || part == "." || part == ".."
+            || is_drive_segment(part) {
             return false
         }
     }
@@ -1092,7 +1111,7 @@ priv fn normalize_cbz_path(raw: str) -> str {
     }
     let clean: Vec<str> = []
     for part in raw.split("/") {
-        if part == ".." {
+        if part == ".." || is_drive_segment(part) {
             return ""
         }
         if part.is_empty() || part == "." {

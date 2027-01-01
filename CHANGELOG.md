@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Blood 0.0.30's `pkg/zip` validates entry paths by default and
+  refused the whole archive over one hostile name, so a CBZ with a
+  `../` or backslash entry beside honest `./page1.png` pages read
+  as `not_a_book`. Books are read in memory and never extracted,
+  so path validation is off and hostile names are skipped one
+  entry at a time, as before. Drive-prefix segments (`C:`) are
+  now rejected by the CBZ path normalizer too.
+- Toolchain pin, lockfile, and CI move to Blood 0.0.30.
+
 ## [0.1.1] - 2026-12-31
 
 ### Fixed
