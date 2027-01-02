@@ -934,12 +934,11 @@ priv fn check_encryption(archive: zip.Archive) -> (bool, Vec<ebook.fonts.Scrambl
 // is no container or it names no rootfile. A container can name
 // other renditions beside the book; the package document is the
 // one that says so.
-priv fn opf_path_of(archive: zip.Archive) -> str {
-    let container = entry_text(archive, "META-INF/container.xml")
+priv fn opf_path_of(container: str) -> str {
     let opf_path = ""
     let first_path = ""
     for ev in ebook.internal.parse_xml(container) {
-        if ev.name == "rootfile" {
+        if (ev.kind == 0 || ev.kind == 2) && ev.name == "rootfile" {
             let written = ebook.internal.attr_of(ev, "full-path")
             if written.is_empty() {
                 continue
@@ -981,7 +980,7 @@ priv fn manifest_items_of(archive: zip.Archive, opf_path: str) -> Vec<Item> {
     }
     let base = ebook.internal.dir_of(opf_path)
     for ev in ebook.internal.parse_xml(entry_text(archive, opf_path)) {
-        if ev.name == "item" {
+        if (ev.kind == 0 || ev.kind == 2) && ev.name == "item" {
             items.push(item_of(ev, base))
         }
     }
@@ -1079,9 +1078,13 @@ pub fn raw_entry(data: [u8], req: RawEntryRequest) -> RawEntryReply {
     // not declare, locks the whole book, not just that entry.
     // No container means a CBZ, which open reads without a
     // manifest, so there is nothing to check against.
-    if enc.1.len() > 0
-        && archive.find("META-INF/container.xml") is .Some(_) {
-        let items = manifest_items_of(archive, opf_path_of(archive))
+    let container = if enc.1.len() > 0 {
+        entry_text(archive, "META-INF/container.xml")
+    } else {
+        ""
+    }
+    if enc.1.len() > 0 && !container.is_empty() {
+        let items = manifest_items_of(archive, opf_path_of(container))
         // No package document, or an empty manifest, is a
         // malformed book, not a locked one: open answers
         // not_a_book for the same bytes.
@@ -1713,7 +1716,7 @@ priv fn parse(data: [u8], mode: Mode) -> Book {
     if container.is_empty() {
         return parse_cbz(archive, mode)
     }
-    let opf_path = opf_path_of(archive)
+    let opf_path = opf_path_of(container)
     if opf_path.is_empty() {
         return empty_book("not_a_book")
     }
