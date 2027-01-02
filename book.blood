@@ -219,6 +219,13 @@ priv fn isbn_of(value: str, scheme: str) -> str {
     ""
 }
 
+// The synthetic CBZ chapter namespace. One definition for the
+// generator and the raw_entry anti-spoofing guard, so a rename
+// cannot update one and strand the other.
+priv fn synthetic_cbz_prefix() -> str {
+    ".ebook-cbz-"
+}
+
 // Zip limits well past the defaults: a comic can be hundreds of
 // megabytes with single pages past the default entry cap. The
 // caller asked for this one entry, so let it through; memory is
@@ -230,13 +237,6 @@ priv fn isbn_of(value: str, scheme: str) -> str {
 // extracted, so names are only lookup keys here; the parsers
 // below reject hostile names one entry at a time and the honest
 // pages still open.
-// The synthetic CBZ chapter namespace. One definition for the
-// generator and the raw_entry anti-spoofing guard, so a rename
-// cannot update one and strand the other.
-priv fn synthetic_cbz_prefix() -> str {
-    ".ebook-cbz-"
-}
-
 priv fn zip_options() -> zip.Options {
     zip.Options {
         max_entries: 65536,
