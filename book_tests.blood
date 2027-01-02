@@ -992,3 +992,35 @@ test "parsed handle recounts a chapter the index budget starved" {
     assert got.chapter.cfi == "epubcfi(/6/10!/2)"
     assert got.chapter.html.len() == want.chapter.html.len()
 }
+
+test "parsed handle is not_a_book when every spine chapter is missing" {
+    // The spine names a chapter that is not in the archive, so
+    // the light index (and the handle built on it) is
+    // not_a_book, even though a resource is present. The
+    // byte-at-a-time fetches never ask whether any chapter is
+    // there: chapter_at answers not_found and resource_at
+    // still fetches the picture. This is the one malformed
+    // case where handle and single fetches part ways.
+    let archive = zip.Archive.new()
+    assert ebook.testsupport.add_entry(mut archive, "mimetype", "application/epub+zip", .Stored)
+    assert ebook.testsupport.add_entry(mut archive, "META-INF/container.xml",
+        "<container><rootfiles><rootfile full-path=\"EPUB/content.opf\"/></rootfiles></container>",
+        .Deflated)
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/content.opf",
+        "<package><metadata><dc:title>Missing Chapters</dc:title></metadata><manifest><item id=\"c1\" href=\"ch1.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"p1\" href=\"pic.png\" media-type=\"image/png\"/></manifest><spine><itemref idref=\"c1\"/></spine></package>",
+        .Deflated)
+    assert ebook.testsupport.add_entry(mut archive, "EPUB/pic.png", "png-bytes", .Stored)
+    let bytes = archive.to_bytes()
+
+    let parsed = parse_book(bytes)
+    assert !parsed.book.ok && parsed.book.error == "not_a_book"
+    assert parsed.book.error == open_index(bytes).error
+    assert !parsed.chapter(0).ok
+        && parsed.chapter(0).error == "not_a_book"
+    assert !parsed.resource("EPUB/pic.png").ok
+        && parsed.resource("EPUB/pic.png").error == "not_a_book"
+    assert !chapter_at(bytes, 0).ok
+        && chapter_at(bytes, 0).error == "not_found"
+    let got = resource_at(bytes, "EPUB/pic.png")
+    assert got.ok && got.resource.size == 9
+}

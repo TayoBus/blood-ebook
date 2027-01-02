@@ -878,23 +878,36 @@ pub struct ParsedBook {
 /// Parse a book once into a handle: the same light index
 /// open_index answers with, plus everything chapter and
 /// resource fetches need, so they never parse the book again.
+/// One malformed case parts ways with the byte-at-a-time
+/// fetches: a spine naming chapters, none of which is in the
+/// archive (missing or empty), is "not_a_book" here, as in
+/// open_index, and handle fetches answer "not_a_book" too.
+/// chapter_at answers "not_found" for such a book, and
+/// resource_at can still fetch a resource that is present,
+/// because neither single fetch asks whether any chapter is.
 pub fn parse_book(data: [u8]) -> ParsedBook {
     let archive = (try zip.Archive.from_bytes_with(data, zip_options())).ok()
-    if archive is .None {
-        return ParsedBook {
+        ?? return ParsedBook {
             book: empty_book("not_a_book"),
             archive: zip.Archive.new(), items: [], cbz_images: [],
             is_cbz: false,
         }
-    }
-    let parsed = parse_archive(archive ?? zip.Archive.new(), Mode {
+    let parsed = parse_archive(archive, Mode {
         resources: false, index: true,
         chapter: 0, one_chapter: false, resource: "",
         words: true,
     })
+    // A failed parse keeps no archive: chapter and resource
+    // answer from book.error alone, so holding the copied
+    // entries would only waste roughly the book file's size.
+    let kept_archive = if parsed.book.ok {
+        archive
+    } else {
+        zip.Archive.new()
+    }
     ParsedBook {
         book: parsed.book,
-        archive: archive ?? zip.Archive.new(),
+        archive: kept_archive,
         items: parsed.items, cbz_images: parsed.cbz_images,
         is_cbz: parsed.is_cbz,
     }
@@ -902,7 +915,8 @@ pub fn parse_book(data: [u8]) -> ParsedBook {
 
 /// One chapter from a parsed handle, by its index in
 /// `parsed.book.chapters`. Same answer chapter_at gives for
-/// the same bytes, without parsing the book again.
+/// the same bytes, without parsing the book again (see
+/// parse_book for the one malformed exception).
 pub fn ParsedBook.chapter(parsed: ParsedBook, index: u64) -> ChapterReply {
     if !parsed.book.ok {
         return ChapterReply {
@@ -948,7 +962,8 @@ pub fn ParsedBook.chapter(parsed: ParsedBook, index: u64) -> ChapterReply {
 /// One resource from a parsed handle, by its path as listed in
 /// `parsed.book.resources` (or any manifest path, as
 /// resource_at answers). Same answer resource_at gives for
-/// the same bytes, without parsing the book again. A scrambled
+/// the same bytes, without parsing the book again (see
+/// parse_book for the one malformed exception). A scrambled
 /// font arrives unscrambled.
 pub fn ParsedBook.resource(parsed: ParsedBook, path: str) -> ResourceReply {
     if !parsed.book.ok {
@@ -1735,33 +1750,33 @@ priv fn parse_cbz(archive: zip.Archive, mode: Mode) -> Parsed {
         cbz_images: images,
         is_cbz: true,
         book: Book {
-        ok: true,
-        error: "",
-        title,
-        author,
-        language: info.language,
-        description: info.summary,
-        publisher: info.publisher,
-        identifier: "",
-        isbn: "",
-        rights: "",
-        published: "",
-        modified: "",
-        layout: "fixed",
-        direction,
-        viewport: "",
-        orientation: "",
-        flow: "",
-        spread: "",
-        cover: images[0].path.clone(),
-        toc: [],
-        landmarks: [],
-        page_list: [],
-        narration_class: "",
-        chapters,
-        resources,
-        total_words: 0,
-        scrambled: [],
+            ok: true,
+            error: "",
+            title,
+            author,
+            language: info.language,
+            description: info.summary,
+            publisher: info.publisher,
+            identifier: "",
+            isbn: "",
+            rights: "",
+            published: "",
+            modified: "",
+            layout: "fixed",
+            direction,
+            viewport: "",
+            orientation: "",
+            flow: "",
+            spread: "",
+            cover: images[0].path.clone(),
+            toc: [],
+            landmarks: [],
+            page_list: [],
+            narration_class: "",
+            chapters,
+            resources,
+            total_words: 0,
+            scrambled: [],
         },
     }
 }
@@ -2371,33 +2386,33 @@ priv fn parse_archive(archive: zip.Archive, mode: Mode) -> Parsed {
         cbz_images: [],
         is_cbz: false,
         book: Book {
-        ok: true,
-        error: "",
-        title: if title.is_empty() { "Untitled book" } else { title },
-        author: std.text.join(creators, ", "),
-        language,
-        description,
-        publisher: std.text.join(publishers, ", "),
-        identifier,
-        isbn,
-        rights: std.text.join(rights_parts, "\n"),
-        published,
-        modified,
-        layout,
-        direction,
-        viewport,
-        orientation,
-        flow,
-        spread,
-        cover,
-        toc,
-        landmarks,
-        page_list,
-        narration_class,
-        chapters,
-        resources,
-        total_words,
-        scrambled: scrambled_fonts,
+            ok: true,
+            error: "",
+            title: if title.is_empty() { "Untitled book" } else { title },
+            author: std.text.join(creators, ", "),
+            language,
+            description,
+            publisher: std.text.join(publishers, ", "),
+            identifier,
+            isbn,
+            rights: std.text.join(rights_parts, "\n"),
+            published,
+            modified,
+            layout,
+            direction,
+            viewport,
+            orientation,
+            flow,
+            spread,
+            cover,
+            toc,
+            landmarks,
+            page_list,
+            narration_class,
+            chapters,
+            resources,
+            total_words,
+            scrambled: scrambled_fonts,
         },
     }
 }
